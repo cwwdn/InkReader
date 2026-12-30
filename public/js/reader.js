@@ -4801,10 +4801,11 @@ export class Reader {
       } else {
         await renderPdfPage(this.pdfDoc, this.page, c1, zoom, this.rotation, this._pdfTrim(), this._pdfCrop());
       }
-      if ((this._pdfTrim() || this._hasPdfManualCrop()) && this._pdfFit) {
+      const immersive = document.body.classList.contains('immersive');
+      if ((this._pdfTrim() || this._hasPdfManualCrop() || immersive) && this._pdfFit) {
         const maxWidth = Math.max(120, ($('pdfScroll').clientWidth - (showSecond ? 28 : 20)) / (showSecond ? 2 : 1));
         const maxHeight = Math.max(200, $('pdfScroll').clientHeight - 12);
-        const cover = document.body.classList.contains('immersive') && !showSecond;
+        const cover = immersive && !showSecond && window.innerWidth < window.innerHeight;
         for (const cv of showSecond ? [c1, c2] : [c1]) this._fitPdfCanvasToViewport(cv, { maxWidth, maxHeight, cover });
         if (cover) requestAnimationFrame(() => {
           const sc = $('pdfScroll');
