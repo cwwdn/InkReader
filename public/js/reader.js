@@ -55,6 +55,7 @@ export class Reader {
     this._pdfFit = true;   // 自动适配窗口；用户手动缩放后置 false，避免被适配值再次压回去
     this.rotation = 0;
     this.pdfDoc = null;
+    this._pdfPrefs = null;
     this.pdfRendering = false;
     this.paginatedPage = 0;
     this.paginatedTotal = 1;
@@ -138,6 +139,22 @@ export class Reader {
   }
 
   // ---------- 位置历史 ----------
+  _savePdfPrefs(patch) {
+    this._pdfPrefs = { ...(this._pdfPrefs || {}), ...patch };
+    try { localStorage.setItem(`inkreader.pdfPrefs.${this.bookId}`, JSON.stringify(this._pdfPrefs)); } catch { /* ignore */ }
+  }
+  _pdfTrim() {
+    return typeof this._pdfPrefs?.trim === 'boolean' ? this._pdfPrefs.trim : Boolean(this.settings.pdfTrim);
+  }
+  _pdfCrop() {
+    return this._pdfPrefs?.crop ?? this.settings.pdfManualCrop ?? null;
+  }
+  _pdfFlow() {
+    return this._pdfPrefs?.flow || this.settings.pdfFlow || 'single';
+  }
+  _pdfPageMode() {
+    return this._pdfPrefs?.pageMode || this.settings.pageMode || 'spread';
+  }
   getLocation() {
     if (this.type === 'reflowable') {
       return {
@@ -195,6 +212,10 @@ export class Reader {
   async open() {
     this.book = await api.get(`/api/books/${this.bookId}`);
     this.type = this.book.type;
+    if (this.type === 'pdf') {
+      try { this._pdfPrefs = JSON.parse(localStorage.getItem(`inkreader.pdfPrefs.${this.bookId}`) || '{}') || {}; }
+      catch { this._pdfPrefs = {}; }
+    }
     this.navHistory = [];
     this.deletedStack = [];
     this._chapterCache.clear();
@@ -341,8 +362,9 @@ export class Reader {
   }
 
   isSpread() {
-    return this.settings.pageMode === 'spread' && window.innerWidth >= 900 && !window.matchMedia?.(COMPACT_LAYOUT_QUERY).matches
-      && !(this.type === 'pdf' && this.settings.pdfFlow === 'continuous');
+    const mode = this.type === 'pdf' ? this._pdfPageMode() : this.settings.pageMode;
+    return mode === 'spread' && window.innerWidth >= 900 && !window.matchMedia?.(COMPACT_LAYOUT_QUERY).matches
+      && !(this.type === 'pdf' && this._pdfFlow() === 'continuous');
   }
   applySettings() {
     this.settings = this.ctx.getSettings();
@@ -359,8 +381,10 @@ export class Reader {
     root.setProperty('--reader-font', readerFontValue(s.fontFamily));
     root.setProperty('--reader-brightness', `${s.brightness || 100}%`);
     $('chapterContent').classList.toggle('no-indent', s.indent === false);
-    $('pdfTrimBtn')?.classList.toggle('active', Boolean(s.pdfTrim));
-    $('pdfFlowBtn')?.classList.toggle('active', s.pdfFlow === 'continuous');
+    $('pdfTrimBtn')?.classList.toggle('active', this._pdfTrim());
+    $('pdfFlowBtn')?.classList.toggle('active', this._pdfFlow() === 'continuous');
+    const pdfSpreadBtn = $('pdfSpreadBtn');
+    if (pdfSpreadBtn) pdfSpreadBtn.textContent = this._pdfPageMode() === 'spread' ? '双页' : '单页';
     this.layoutPagedView(true);
     this._scheduleBookPageCounts();
     if (this.type === 'pdf' && this.pdfDoc) this.renderPdfPageNow();
@@ -890,7 +914,11 @@ export class Reader {
       this.renderPdfPageNow();
     };
     $('pdfRotateBtn').onclick = () => { this.rotation = (this.rotation + 90) % 360; this._pdfFit = true; this.renderPdfPageNow(); };
-    $('pdfTrimBtn').onclick = () => { this.ctx.saveSettings?.({ pdfTrim: !this.settings.pdfTrim }); };
+    $('pdfTrimBtn').onclick = () => {
+      const trim = !this._pdfTrim();
+      this._savePdfPrefs({ trim });
+      this.ctx.saveSettings?.({ pdfTrim: trim });
+    };
     $('pdfManualCropBtn').onclick = () => { void this.openPdfManualCrop(); };
     $('pdfCropCloseBtn').onclick = () => { $('pdfCropModal').hidden = true; };
     $('pdfCropCancelBtn').onclick = () => { $('pdfCropModal').hidden = true; };
@@ -901,7 +929,15 @@ export class Reader {
       this._updatePdfCropOverlay();
     };
     $('pdfCropApplyBtn').onclick = () => this._applyPdfCrop();
-    $('pdfFlowBtn').onclick = () => { this.ctx.saveSettings?.({ pdfFlow: this.settings.pdfFlow === 'continuous' ? 'single' : 'continuous' }); };
+    $('pdfFlowBtn').onclick = () => {
+      const prev = this._pdfFlow();
+      this._savePdfPrefs({ flow: prev === 'continuous' ? 'single' : 'continuous' });
+      this.ctx.saveSettings?.({ pdfFlow: this._pdfFlow() });
+    };
+    if ($('pdfSpreadBtn')) $('pdfSpreadBtn').onclick = () => {
+      this._savePdfPrefs({ pageMode: this._pdfPageMode() === 'spread' ? 'single' : 'spread' });
+      this.applySettings();
+    };
 
     // 漫画控件
     $('comicPrevBtn').onclick = () => this.goToPage(this.pageStep(-1));
@@ -4566,7 +4602,7 @@ export class Reader {
       this.page = this.normalizePage(page);
       $('pdfPageInput').value = this.page;
       $('readerChapterTitle').textContent = this.pageLabel();
-      if (this.settings.pdfFlow === 'continuous' && this._pdfContActive) {
+      if (this._pdfFlow() === 'continuous' && this._pdfContActive) {
         const hit = $('pdfContinuous').querySelector(`[data-page="${this.page}"]`);
         if (hit) $('pdfScroll').scrollTop = Math.max(0, hit.offsetTop - 8);
         this._syncPdfPageIndicator();
@@ -4647,8 +4683,8 @@ export class Reader {
         wrapper.dataset.loaded = '1';
         try {
           const canvas = document.createElement('canvas');
-          await renderPdfPage(this.pdfDoc, Number(wrapper.dataset.page), canvas, zoom, this.rotation, Boolean(this.settings.pdfTrim), this.settings.pdfManualCrop || null);
-          if ((this.settings.pdfTrim || this._hasPdfManualCrop()) && this._pdfFit) this._fitPdfCanvasToViewport(canvas, { maxWidth: availW });
+          await renderPdfPage(this.pdfDoc, Number(wrapper.dataset.page), canvas, zoom, this.rotation, this._pdfTrim(), this._pdfCrop());
+          if ((this._pdfTrim() || this._hasPdfManualCrop()) && this._pdfFit) this._fitPdfCanvasToViewport(canvas, { maxWidth: availW });
           wrapper.replaceChildren(canvas); wrapper.style.width = canvas.style.width; wrapper.style.height = canvas.style.height; wrapper.style.minHeight = '0';
         } catch (err) {
           wrapper.dataset.loaded = ''; wrapper.textContent = '本页渲染失败，滚动后重试';
@@ -4679,7 +4715,7 @@ export class Reader {
   async renderPdfPageNow() {
     if (!this.pdfDoc) return;
     if (this.pdfRendering) { await new Promise(r => setTimeout(r, 80)); return this.renderPdfPageNow(); }
-    if (this.settings.pdfFlow === 'continuous') return this.renderPdfContinuous();
+    if (this._pdfFlow() === 'continuous') return this.renderPdfContinuous();
     $('pdfContinuous').hidden = true;
     $('pdfPages').hidden = false;
     if (this._pdfContObserver) { this._pdfContObserver.disconnect(); this._pdfContObserver = null; }
@@ -4716,13 +4752,13 @@ export class Reader {
       $('pdfZoomVal').textContent = `${Math.round(zoom * 100)}%`;
       if (showSecond) {
         await Promise.all([
-          renderPdfPage(this.pdfDoc, this.page, c1, zoom, this.rotation, Boolean(this.settings.pdfTrim), this.settings.pdfManualCrop || null),
-          renderPdfPage(this.pdfDoc, this.page + 1, c2, zoom, this.rotation, Boolean(this.settings.pdfTrim), this.settings.pdfManualCrop || null)
+          renderPdfPage(this.pdfDoc, this.page, c1, zoom, this.rotation, this._pdfTrim(), this._pdfCrop()),
+          renderPdfPage(this.pdfDoc, this.page + 1, c2, zoom, this.rotation, this._pdfTrim(), this._pdfCrop())
         ]);
       } else {
-        await renderPdfPage(this.pdfDoc, this.page, c1, zoom, this.rotation, Boolean(this.settings.pdfTrim), this.settings.pdfManualCrop || null);
+        await renderPdfPage(this.pdfDoc, this.page, c1, zoom, this.rotation, this._pdfTrim(), this._pdfCrop());
       }
-      if ((this.settings.pdfTrim || this._hasPdfManualCrop()) && this._pdfFit) {
+      if ((this._pdfTrim() || this._hasPdfManualCrop()) && this._pdfFit) {
         const maxWidth = Math.max(120, ($('pdfScroll').clientWidth - (showSecond ? 28 : 20)) / (showSecond ? 2 : 1));
         const maxHeight = Math.max(200, $('pdfScroll').clientHeight - 12);
         const cover = document.body.classList.contains('immersive') && !showSecond;
@@ -4742,16 +4778,16 @@ export class Reader {
     finally { this.pdfRendering = false; }
   }
   _hasPdfManualCrop() {
-    const c = this.settings?.pdfManualCrop;
+    const c = this._pdfCrop();
     return !!(c && (Number(c.left) || Number(c.top) || Number(c.right) || Number(c.bottom)));
   }
   async openPdfManualCrop() {
     if (this.type !== 'pdf' || !this.pdfDoc) return;
     try {
       const preview = document.createElement('canvas');
-      await renderPdfPage(this.pdfDoc, this.page, preview, this.zoom, this.rotation, Boolean(this.settings.pdfTrim), null);
+      await renderPdfPage(this.pdfDoc, this.page, preview, this.zoom, this.rotation, this._pdfTrim(), null);
       $('pdfCropImage').src = preview.toDataURL('image/jpeg', 0.9);
-      const c = this.settings.pdfManualCrop || {};
+      const c = this._pdfCrop() || {};
       for (const [id, key] of [['pdfCropLeft', 'left'], ['pdfCropTop', 'top'], ['pdfCropRight', 'right'], ['pdfCropBottom', 'bottom']]) {
         $(id).value = String(Math.max(0, Math.min(45, Number(c[key]) || 0)));
       }
@@ -4774,6 +4810,7 @@ export class Reader {
     const val = id => Math.max(0, Math.min(45, Number($(id).value) || 0));
     const crop = { left: val('pdfCropLeft'), top: val('pdfCropTop'), right: val('pdfCropRight'), bottom: val('pdfCropBottom') };
     $('pdfCropModal').hidden = true;
+    this._savePdfPrefs({ crop });
     this.ctx.saveSettings?.({ pdfManualCrop: crop });
     this.ctx.toast?.('手动裁剪已应用');
   }
