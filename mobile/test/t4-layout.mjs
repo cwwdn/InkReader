@@ -1,0 +1,27 @@
+import { connectPage, setupPage } from './cdp.mjs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const HERE = path.dirname(fileURLToPath(import.meta.url)); const SHOTS = path.join(HERE, 'shots');
+const cdp = await connectPage(9445);
+await setupPage(cdp, { url: 'http://127.0.0.1:3322/', width: 390, height: 844 });
+await cdp.waitFor('window.__inkBackendReady'); await cdp.evaluate('window.__inkBackendReady');
+await cdp.waitFor("document.querySelectorAll('#bookGrid .book-card').length >= 5", 10000);
+const pdf = await cdp.evaluate(`(async () => (await fetch('/api/books').then(r=>r.json())).books.find(b=>b.format==='PDF').id)()`);
+await cdp.evaluate(`document.querySelector('.book-card[data-id="${pdf}"]').click()`);
+await cdp.waitFor("window.inkReader && window.inkReader.type === 'pdf' && document.querySelector('#pdfPages canvas')", 15000);
+await new Promise(r => setTimeout(r, 2800));
+const st = await cdp.evaluate(`(() => { const c = document.querySelector('#pdfCanvas'); const r = c.getBoundingClientRect(); const tb = document.querySelector('.pdf-toolbar'); return { zoom: window.inkReader.zoom, zoomLabel: document.querySelector('#pdfZoomVal').textContent, canvasW: Math.round(r.width), canvasCss: c.style.width, viewW: innerWidth, toolbarOverflow: tb.scrollWidth - tb.clientWidth, page: window.inkReader.page, overlayHidden: document.querySelector('#bookOpenOverlay').hidden, readerViewTop: document.querySelector('#readerView').getBoundingClientRect().top, title: document.querySelector('#readerTitleWrap').textContent.replace(/\\s+/g,' ').trim() }; })()`);
+console.log('PDF layout:', JSON.stringify(st));
+await cdp.screenshot(path.join(SHOTS, 'm4-reader-pdf.png'));
+// 返回打开 EPUB 检查顶栏与工具条
+await cdp.evaluate(`document.querySelector('#backToShelfBtn').click()`);
+await cdp.waitFor("!document.querySelector('#shelfView').hidden", 8000);
+const epub = await cdp.evaluate(`(async () => (await fetch('/api/books').then(r=>r.json())).books.find(b=>b.format==='EPUB').id)()`);
+await cdp.evaluate(`document.querySelector('.book-card[data-id="${epub}"]').click()`);
+await cdp.waitFor("window.inkReader && window.inkReader.type === 'reflowable'", 10000);
+await new Promise(r => setTimeout(r, 2800));
+const st2 = await cdp.evaluate(`(() => { const tb = document.querySelector('.reader-toolbar'); return { topbarTitle: document.querySelector('#readerTitleWrap').textContent.replace(/\\s+/g,' ').trim(), titleVisible: document.querySelector('#readerTitleWrap').getBoundingClientRect().width > 40, toolbarOverflow: tb.scrollWidth - tb.clientWidth, visibleBtns: Array.from(tb.querySelectorAll('button')).filter(b => b.offsetParent !== null).map(b => b.id), overlayHidden: document.querySelector('#bookOpenOverlay').hidden }; })()`);
+console.log('EPUB layout:', JSON.stringify(st2));
+await cdp.screenshot(path.join(SHOTS, 'm4-reader-epub.png'));
+console.log('errors:', cdp.errors);
+cdp.close();

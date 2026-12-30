@@ -1,0 +1,17 @@
+{
+  "appId": "com.inkreader.mobile",
+  "appName": "墨阅",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#f5f3ee"
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

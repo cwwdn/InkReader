@@ -1,0 +1,21 @@
+{
+  "name": "inkreader-mobile",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "墨阅 · 安卓版（Capacitor + 纯 Web 后端）",
+  "scripts": {
+    "build:www": "node scripts/build-www.mjs",
+    "sync": "node scripts/build-www.mjs && npx cap sync android",
+    "serve": "node scripts/serve-www.mjs",
+    "icons": "node scripts/generate-icons.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.7.2",
+    "@capacitor/core": "^8.7.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.7.2",
+    "esbuild": "^0.28.2"
+  }
+}

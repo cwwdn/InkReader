@@ -1,0 +1,73 @@
+{
+  "name": "inkreader",
+  "version": "1.0.0",
+  "description": "墨阅 · Node.js 多格式电子书阅读器",
+  "author": "InkReader",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "samples": "node scripts/generate-samples.js",
+    "electron": "electron .",
+    "build:exe": "electron-builder --win portable nsis --x64"
+  },
+  "dependencies": {
+    "@lingo-reader/epub-parser": "^0.4.7",
+    "@lingo-reader/fb2-parser": "^0.4.7",
+    "@lingo-reader/mobi-parser": "^0.4.7",
+    "adm-zip": "^0.6.1",
+    "chardet": "^2.2.3",
+    "express": "^5.3.0",
+    "iconv-lite": "^0.7.3",
+    "jszip": "^3.10.2",
+    "markdown-it": "^14.1.0",
+    "multer": "^2.5.0",
+    "node-unrar-js": "^2.0.2",
+    "pdfjs-dist": "^6.5.438",
+    "sanitize-html": "^2.19.0"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.inkreader.desktop",
+    "productName": "墨阅",
+    "icon": "assets/icon.ico",
+    "asar": false,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/**/*",
+      "assets/**/*",
+      "server.js",
+      "src/**/*",
+      "public/**/*",
+      "node_modules/**/*",
+      "package.json",
+      "!samples/**/*",
+      "!data/**/*",
+      "!dist/**/*",
+      "!scripts/**/*",
+      "!**/*.map"
+    ],
+    "win": {
+      "target": [
+        { "target": "portable", "arch": ["x64"] },
+        { "target": "nsis", "arch": ["x64"] }
+      ]
+    },
+    "portable": {
+      "artifactName": "InkReader-${version}-Portable.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "InkReader-${version}-Setup.exe"
+    }
+  }
+}

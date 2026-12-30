@@ -1,0 +1,33 @@
+// 双设备隔离回归（127.0.0.1 与 localhost 各自独立 IndexedDB，共用测试 WebDAV）。
+// 验证：进度/笔记同步、删除墓碑传播、重新导入后复活并清除墓碑。
+import { connectPage, setupPage } from './cdp.mjs';
+const cdp = await connectPage(9445);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const checks = [];
+const assert = (ok, name, detail) => { checks.push({ name, ok: Boolean(ok) }); if (!ok) throw new Error(`FAIL: ${name} ${JSON.stringify(detail)}`); };
+const A = 'http://127.0.0.1:3322', B = 'http://localhost:3322';
+const stamp = Date.now(), name = `_sync_pair_${stamp}.txt`;
+const text = `双设备同步回归 ${stamp}\n\n这是同一本电子书，用于验证进度、笔记、删除和重新导入。\n`.repeat(8);
+const open = async (origin) => { await setupPage(cdp, { url: origin + '/', width: 390, height: 844 }); await cdp.waitFor('window.__inkBackendReady'); await wait(350); };
+const imp = async () => cdp.evaluate(`(async()=>{const fd=new FormData();fd.append('files',new File([${JSON.stringify(text)}],${JSON.stringify(name)},{type:'text/plain'}));const d=await fetch('/api/books/import',{method:'POST',body:fd}).then(r=>r.json());return d.results?.[0]?.book?.id||d.results?.[0]?.skipped&&null})()`);
+const sync = async () => cdp.evaluate(`fetch('/api/backup/webdav-sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:location.origin+'/__dav/conflict-${stamp}',user:'',pass:''})}).then(r=>r.json())`);
+await open(A); await cdp.evaluate(`(async()=>{const bs=(await fetch('/api/books').then(r=>r.json())).books;for(const b of bs.filter(x=>x.fileName.startsWith('_sync_pair_')||x.fileName===${JSON.stringify(name)}))await fetch('/api/books/'+b.id,{method:'DELETE'})})()`);
+let idA = await imp(); assert(idA,'设备A导入成功',{idA});
+await cdp.evaluate(`(async()=>{await fetch('/api/books/${idA}/progress',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({progress:0.42,position:{chapterIndex:0,spineIndex:0,scrollRatio:0.4,page:5},seconds:20})});const b=await fetch('/api/books/${idA}').then(r=>r.json());const quote={start:0,end:4,prefix:'',suffix:'',occurrence:0};await fetch('/api/books/${idA}/highlights',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chapterIndex:0,spineIndex:0,text:b.title.slice(0,4),color:'yellow',style:'highlight',note:'来自设备A的笔记',quote})})})()`);
+let r = await sync(); assert(r.ok,'设备A首次上传',r);
+await open(B); await cdp.evaluate(`(async()=>{const bs=(await fetch('/api/books').then(r=>r.json())).books;for(const b of bs.filter(x=>x.fileName===${JSON.stringify(name)}))await fetch('/api/books/'+b.id,{method:'DELETE'})})()`);
+let idB = await imp(); assert(idB && idB !== idA,'设备B独立导入同一内容',{idB});
+r = await sync(); let bookB = await cdp.evaluate(`fetch('/api/books/${idB}').then(r=>r.json())`);
+assert(r.ok && r.matched >= 1 && Math.abs(bookB.progress-0.42) < 0.001 && bookB.highlights.some(h=>h.note==='来自设备A的笔记'),'设备B收到进度与笔记',{r,progress:bookB.progress,notes:bookB.highlights?.map(h=>h.note)});
+await cdp.evaluate(`fetch('/api/books/${idB}',{method:'DELETE'})`); r = await sync(); assert(r.ok,'设备B删除并上传墓碑',r);
+await open(A); r = await sync(); let goneA = await cdp.evaluate(`fetch('/api/books/${idA}').then(r=>r.ok)`);
+assert(r.ok && r.removed >= 1 && goneA === false,'删除墓碑传到设备A并移除书库记录',{r,goneA});
+let again = await imp(); assert(again,'设备A重新导入同一内容',{again});
+r = await sync(); assert(r.ok,'设备A重新导入后同步清除墓碑',r);
+await open(B); r = await sync(); let backB = await cdp.evaluate(`fetch('/api/books').then(r=>r.json()).then(d=>d.books.some(b=>b.fileName===${JSON.stringify(name)}))`);
+const remote = await cdp.evaluate(`fetch('/__dav/conflict-${stamp}/inkreader-sync.json').then(r=>r.json())`);
+const revivedKeys = Object.keys(remote.books).filter(k => remote.books[k].fileName === name);
+assert(r.ok && backB === true && r.downloaded >= 1 && revivedKeys.length === 1 && !Object.keys(remote.deleted || {}).some(k => k === revivedKeys[0]),'较新重新导入清除墓碑，另一设备自动下载原文件并恢复书籍',{r,backB,revivedKeys,deleted:remote.deleted});
+assert(cdp.errors.length === 0,'无运行时错误',cdp.errors);
+console.log(JSON.stringify({ok:true,checks},null,1));
+cdp.close();

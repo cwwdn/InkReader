@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>墨阅 · 电子书阅读器</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%232f6b59'/%3E%3Cpath d='M6 18h12M7 5h10v13H7z' fill='none' stroke='%23fff' stroke-width='1.8'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <!-- 顶部全局栏 -->
+  <header class="topbar" id="topbar">
+    <div class="brand" id="brandBtn" role="button" tabindex="0" aria-label="墨阅 · 返回书架">
+      <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h7M9 11h5"/>
+      </svg>
+      <span class="brand-name">墨阅</span>
+      <span class="brand-sub">InkReader</span>
+    </div>
+
+    <div class="topbar-search" id="shelfSearchWrap">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      <input id="shelfSearch" type="search" aria-label="搜索书架、笔记或正文" placeholder="搜索书名、作者、标签、笔记或正文…" autocomplete="off" />
+      <div class="global-search-panel" id="globalSearchPanel" hidden></div>
+    </div>
+
+    <div class="topbar-reader-title" id="readerTitleWrap" hidden>
+      <span class="rt-name" id="readerBookTitle"></span>
+      <span class="rt-sep">/</span>
+      <span class="rt-chapter" id="readerChapterTitle"></span>
+    </div>
+
+    <div class="topbar-actions">
+      <button class="icon-btn" id="statsBtn" title="阅读统计">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+      </button>
+      <button class="icon-btn" id="backupBtn" title="数据与备份">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+      </button>
+      <div class="shelf-theme-anchor">
+        <button class="icon-btn" id="shelfThemeBtn" title="书架外观" aria-label="书架外观">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.1 0-1 .8-1.8 1.8-1.8H16a5 5 0 0 0 5-5c0-4-4-7.2-9-7.2z"/><circle cx="7.6" cy="10.3" r="1"/><circle cx="10.5" cy="7.3" r="1"/><circle cx="14.6" cy="7.6" r="1"/></svg>
+        </button>
+        <div class="shelf-theme-panel" id="shelfThemePanel" hidden>
+          <div class="stp-head">
+            <strong>书架外观</strong>
+            <span>只改变书架与界面观感，不影响书页阅读底色</span>
+          </div>
+          <div class="shelf-theme-grid" id="shelfThemeGrid"></div>
+        </div>
+      </div>
+      <button class="icon-btn" id="themeQuickBtn" title="切换主题">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
+      <button class="btn btn-primary btn-sm" id="importBtn" aria-label="导入书籍">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+        <span>导入书籍</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 书架视图 -->
+  <main class="shelf-view" id="shelfView">
+    <section class="shelf-hero">
+      <div>
+        <h1 class="hero-title">我的书架</h1>
+        <p class="hero-desc" id="heroStats">正在加载书架…</p>
+      </div>
+      <div class="hero-actions">
+        <button class="btn btn-primary btn-sm" id="continueBtn" hidden>继续阅读</button>
+        <div class="hero-formats">支持 EPUB · PDF · MOBI · AZW3 · TXT · FB2 · CBZ · CBR · Markdown · HTML</div>
+      </div>
+    </section>
+
+    <div class="shelf-toolbar">
+      <div class="shelf-filters">
+        <div class="filter-chips" id="statusFilters"></div>
+        <div class="filter-chips" id="formatFilters"></div>
+      </div>
+      <div class="toolbar-right">
+        <select id="tagFilter" class="select-sm" aria-label="按标签筛选">
+          <option value="ALL">全部标签</option>
+        </select>
+        <button class="icon-btn" id="viewToggleBtn" title="切换列表 / 网格视图" aria-label="切换视图">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+        </button>
+        <button class="btn btn-ghost btn-sm" id="batchBtn">批量管理</button>
+        <select id="sortSelect" class="select-sm" aria-label="排序方式">
+          <option value="recent">最近阅读</option>
+          <option value="added">最近添加</option>
+          <option value="progress">阅读进度</option>
+          <option value="title">书名排序</option>
+          <option value="author">作者排序</option>
+        </select>
+      </div>
+    </div>
+    <div class="batch-bar" id="batchBar" hidden>
+      <span id="batchCount">已选 0 本</span>
+      <button class="btn btn-ghost btn-sm" id="batchSelectAllBtn">全选</button>
+      <button class="btn btn-ghost btn-sm" data-status="reading">标为在读</button>
+      <button class="btn btn-ghost btn-sm" data-status="unread">标为未读</button>
+      <button class="btn btn-ghost btn-sm" data-status="finished">标为已读完</button>
+      <button class="btn btn-ghost btn-sm btn-danger" id="batchDeleteBtn">删除</button>
+      <button class="btn btn-ghost btn-sm" id="batchCancelBtn">退出</button>
+    </div>
+    <div class="book-grid" id="bookGrid"></div>
+    <div class="empty-state" id="emptyState" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" width="64" height="64"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      <h2>书架还是空的</h2>
+      <p>点击「导入书籍」，或将电子书文件拖放到窗口中即可开始阅读</p>
+      <button class="btn btn-primary" id="emptyImportBtn">选择文件导入</button>
+    </div>
+  </main>
+
+  <!-- 阅读视图 -->
+  <div class="reader-view" id="readerView" hidden>
+    <div class="reader-toolbar">
+      <button class="icon-btn" id="backToShelfBtn" data-tip="返回书架" title="返回书架">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+      </button>
+      <button class="icon-btn" id="readerBackBtn" data-tip="返回上一位置 (Alt+←)" title="返回上一位置" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>
+      </button>
+      <div class="rt-spacer"></div>
+      <div class="toolbar-group" id="fontQuickGroup">
+        <button class="icon-btn text-btn" id="fontDownBtn" data-tip="缩小字号 (-)" title="缩小字号">A−</button>
+        <button class="icon-btn text-btn" id="fontUpBtn" data-tip="放大字号 (+)" title="放大字号">A+</button>
+      </div>
+      <button class="icon-btn" id="spreadToggleBtn" data-tip="单页 / 左右双页" title="切换单页 / 左右双页">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4v16M3 5h7v14H3zM14 5h7v14h-7z"/></svg>
+      </button>
+      <span class="toolbar-sep"></span>
+      <button class="icon-btn" id="tocBtn" data-tip="目录 (M)" title="目录 (M)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+      </button>
+      <button class="icon-btn" id="bookmarkBtn" data-tip="添加书签 (B)" title="添加书签 (B)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+      </button>
+      <button class="icon-btn" id="searchInBookBtn" data-tip="书内搜索" title="书内搜索">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      </button>
+      <button class="icon-btn" id="ttsBtn" data-tip="朗读 / 暂停" title="朗读 / 暂停">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>
+      </button>
+      <button class="icon-btn" id="autoScrollBtn" data-tip="自动滚屏 (Space)" title="自动滚屏">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4v16m0 0-5-5m5 5 5-5"/><path d="M5 4h14"/></svg>
+      </button>
+      <button class="icon-btn" id="fullscreenBtn" data-tip="沉浸阅读 (F)" title="沉浸阅读 (F)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+      </button>
+      <button class="icon-btn" id="helpBtn" data-tip="快捷键 (?)" title="快捷键 (?)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.7-1.5 1.2-1.5 2.5"/><path d="M12 17h.01"/></svg>
+      </button>
+      <button class="icon-btn" id="settingsBtn" data-tip="阅读设置" title="阅读设置">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+    </div>
+
+    <!-- 左侧抽屉：目录 / 书签 / 笔记 / 搜索 -->
+    <aside class="side-drawer" id="sideDrawer" hidden>
+      <div class="drawer-tabs">
+        <button class="drawer-tab active" data-tab="toc">目录</button>
+        <button class="drawer-tab" data-tab="bookmarks">书签</button>
+        <button class="drawer-tab" data-tab="notes">笔记</button>
+        <button class="drawer-tab" data-tab="search">搜索</button>
+      </div>
+      <div class="drawer-body">
+        <div class="drawer-pane active" id="pane-toc"></div>
+        <div class="drawer-pane" id="pane-bookmarks"></div>
+        <div class="drawer-pane" id="pane-notes"></div>
+        <div class="drawer-pane" id="pane-search">
+          <div class="book-search-box">
+            <input id="bookSearchInput" type="search" placeholder="输入关键词搜索全文…" />
+            <button class="btn btn-sm btn-primary" id="bookSearchBtn">搜索</button>
+          </div>
+          <div id="bookSearchResults" class="search-results"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 右侧阅读设置 -->
+    <aside class="settings-drawer" id="settingsDrawer" hidden>
+      <div class="settings-header"><button class="ink-m-back" id="settingsBackBtn" aria-label="返回阅读" title="返回阅读"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 18l-6-6 6-6"/></svg></button><h3>阅读设置</h3><div class="settings-header-actions"><button class="btn btn-primary btn-sm" id="doneSettingsBtn">完成</button><button class="icon-btn" id="closeSettingsBtn" title="关闭">×</button></div></div>
+      <div class="settings-body">
+        <div class="setting-group">
+          <label>阅读背景 <span class="setting-value" id="themeVal">浅色</span></label>
+          <div class="theme-options" id="themeOptions">
+            <button data-theme-val="light" class="theme-chip"><span class="swatch swatch-light"></span>纸白</button>
+            <button data-theme-val="sepia" class="theme-chip"><span class="swatch swatch-sepia"></span>米黄</button>
+            <button data-theme-val="green" class="theme-chip"><span class="swatch swatch-green"></span>豆沙绿</button>
+            <button data-theme-val="cyan" class="theme-chip"><span class="swatch swatch-cyan"></span>天青</button>
+            <button data-theme-val="rose" class="theme-chip"><span class="swatch swatch-rose"></span>淡粉</button>
+            <button data-theme-val="gray" class="theme-chip"><span class="swatch swatch-gray"></span>浅灰</button>
+            <button data-theme-val="ivory" class="theme-chip"><span class="swatch swatch-ivory"></span>象牙白</button>
+            <button data-theme-val="lavender" class="theme-chip"><span class="swatch swatch-lavender"></span>藕荷</button>
+            <button data-theme-val="dark" class="theme-chip"><span class="swatch swatch-dark"></span>夜间</button>
+            <button data-theme-val="darkgreen" class="theme-chip"><span class="swatch swatch-darkgreen"></span>墨绿夜读</button>
+            <button data-theme-val="nightblue" class="theme-chip"><span class="swatch swatch-nightblue"></span>藏蓝夜读</button>
+            <button data-theme-val="oled" class="theme-chip"><span class="swatch swatch-oled"></span>纯黑省电</button>
+          </div>
+        </div>
+        <div class="setting-group">
+          <label>自定义书页底色</label>
+          <div class="custom-bg-row">
+            <input type="color" id="customBgInput" value="#e3f0e2" title="选择书页底色" />
+            <span class="custom-bg-hint" id="customBgHint">仅改变书页颜色，界面仍跟随上方主题</span>
+            <button class="btn btn-ghost" id="clearCustomBgBtn">清除</button>
+          </div>
+        </div>
+        <div class="setting-group">
+          <label>字体</label>
+          <div class="segmented" id="fontFamilyOptions">
+            <button data-val="serif" class="active">宋体</button>
+            <button data-val="sans">黑体</button>
+            <button data-val="kai">楷体</button>
+            <button data-val="fangsong">仿宋</button>
+            <button data-val="rounded">圆体</button>
+            <button data-val="ming">明体</button>
+            <button data-val="custom">自定义</button>
+          </div>
+          <div class="custom-font-row">
+            <input type="file" id="customFontInput" accept=".ttf,.otf,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2" hidden />
+            <button class="btn btn-ghost btn-sm" id="customFontPickBtn">导入字体文件</button>
+            <button class="btn btn-ghost btn-sm" id="customFontClearBtn" hidden>移除</button>
+            <span class="setting-hint" id="customFontStatus">支持 TTF / OTF / WOFF，仅保存在本机</span>
+          </div>
+        </div>
+        <div class="setting-group">
+          <label>首行缩进</label>
+          <div class="segmented" id="indentOptions">
+            <button data-val="yes" class="active">缩进两字</button>
+            <button data-val="no">不缩进</button>
+          </div>
+        </div>
+        <div class="setting-group">
+          <label>亮度 <span class="setting-value" id="brightnessVal">100%</span></label>
+          <input type="range" id="brightnessRange" min="60" max="120" step="5" />
+        </div>
+        <div class="setting-group">
+          <label>字号 <span class="setting-value" id="fontSizeVal">18px</span></label>
+          <input type="range" id="fontSizeRange" min="12" max="36" step="1" />
+        </div>
+        <div class="setting-group">
+          <label>行距 <span class="setting-value" id="lineHeightVal">1.85</span></label>
+          <input type="range" id="lineHeightRange" min="1.3" max="2.6" step="0.05" />
+        </div>
+        <div class="setting-group">
+          <label>段距 <span class="setting-value" id="paraSpacingVal">0.9em</span></label>
+          <input type="range" id="paraSpacingRange" min="0" max="2.5" step="0.1" />
+        </div>
+        <div class="setting-group">
+          <label>版心宽度 <span class="setting-value" id="contentWidthVal">760px</span></label>
+          <input type="range" id="contentWidthRange" min="480" max="1100" step="20" />
+        </div>
+        <div class="setting-group">
+          <label>页边距 <span class="setting-value" id="pageMarginVal">28px</span></label>
+          <input type="range" id="pageMarginRange" min="12" max="64" step="4" />
+        </div>
+        <div class="setting-group" id="viewModeGroup">
+          <label>阅读方式</label>
+          <div class="segmented" id="viewModeOptions">
+            <button data-val="scroll" class="active">上下滚动</button>
+            <button data-val="paginated">翻页书本</button>
+          </div>
+        </div>
+        <div class="setting-group" id="pageModeGroup">
+          <label>每屏页数</label>
+          <div class="segmented" id="pageModeOptions">
+            <button data-val="single">单页</button>
+            <button data-val="spread" class="active">左右双页</button>
+          </div>
+        </div>
+        <div class="setting-group" id="pageEffectGroup">
+          <label>翻页效果</label>
+          <div class="segmented" id="pageEffectOptions">
+            <button data-val="flip" class="active">仿真翻书</button>
+            <button data-val="fade">淡入淡出</button>
+            <button data-val="slide">平滑平移</button>
+            <button data-val="none">无动画</button>
+          </div>
+        </div>
+        <div class="setting-group" id="coverSingleGroup">
+          <label>封面单独成页</label>
+          <div class="segmented" id="coverSingleOptions">
+            <button data-val="yes" class="active">是</button>
+            <button data-val="no">否</button>
+          </div>
+        </div>
+        <div class="setting-group" id="comicDirGroup">
+          <label>漫画翻页方向</label>
+          <div class="segmented" id="comicDirOptions">
+            <button data-val="ltr" class="active">左 → 右</button>
+            <button data-val="rtl">右 → 左（日漫）</button>
+          </div>
+        </div>
+        <div class="setting-group">
+          <label>自动滚屏速度 <span class="setting-value" id="autoScrollSpeedVal">28 px/s</span></label>
+          <input type="range" id="autoScrollSpeedRange" min="10" max="90" step="2" />
+        </div>
+        <div class="setting-group">
+          <label>朗读语速 <span class="setting-value" id="ttsRateVal">1.0x</span></label>
+          <input type="range" id="ttsRateRange" min="0.6" max="2" step="0.1" />
+        </div>
+        <div class="setting-group">
+          <label>自动切换主题</label>
+          <div class="segmented" id="themeAutoOptions">
+            <button data-val="off" class="active">关闭</button>
+            <button data-val="system">跟随系统</button>
+            <button data-val="schedule">按时间</button>
+          </div>
+          <div class="auto-theme-rows">
+            <label class="auto-theme-row">白天 <select id="themeDaySelect" class="select-sm"></select></label>
+            <label class="auto-theme-row">夜间 <select id="themeNightSelect" class="select-sm"></select></label>
+          </div>
+          <p class="setting-hint" id="autoThemeHint">关闭时使用上方手动选择的主题；按时间模式 19:00–07:00 使用夜间主题。</p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 沉浸模式顶部退出区 -->
+    <div class="immersive-exit-zone" id="immersiveExitZone" hidden>点击顶部退出沉浸阅读 · F / Esc</div>
+
+    <!-- 阅读主体 -->
+    <div class="reader-stage" id="readerStage">
+      <button class="pager-arrow pager-prev" id="pagerPrev" aria-label="上一页" title="上一页">‹</button>
+      <button class="pager-arrow pager-next" id="pagerNext" aria-label="下一页" title="下一页">›</button>
+      <div class="reflow-container" id="reflowContainer" hidden>
+        <div class="chapter-viewport" id="chapterViewport">
+          <div class="page-clip" id="pageClip">
+            <article class="chapter-content" id="chapterContent"></article>
+          </div>
+          <div class="turn-hint turn-hint-prev" id="turnHintPrev">‹</div>
+          <div class="turn-hint turn-hint-next" id="turnHintNext">›</div>
+        </div>
+        <div class="chapter-nav">
+          <button class="btn btn-ghost" id="prevChapterBtn">← 上一章</button>
+          <span class="chapter-indicator" id="chapterIndicator"></span>
+          <button class="btn btn-ghost" id="nextChapterBtn">下一章 →</button>
+        </div>
+      </div>
+
+      <div class="pdf-container" id="pdfContainer" hidden>
+        <div class="pdf-toolbar">
+          <button class="icon-btn" id="pdfPrevBtn">‹</button>
+          <input type="number" id="pdfPageInput" min="1" value="1" />
+          <span class="pdf-page-total" id="pdfPageTotal">/ 1</span>
+          <button class="icon-btn" id="pdfNextBtn">›</button>
+          <span class="toolbar-divider"></span>
+          <button class="icon-btn" id="pdfZoomOut">−</button>
+          <span id="pdfZoomVal">120%</span>
+          <button class="icon-btn" id="pdfZoomIn">+</button>
+          <button class="icon-btn" id="pdfFitBtn" title="适应宽度">适宽</button>
+          <button class="icon-btn" id="pdfFlowBtn" title="切换单页 / 纵向连续滚动">连续</button>
+          <button class="icon-btn" id="pdfTrimBtn" title="裁剪扫描页白边">裁白边</button>
+          <button class="icon-btn" id="pdfRotateBtn" title="旋转">↻</button>
+        </div>
+        <div class="pdf-scroll" id="pdfScroll">
+          <div class="page-pair" id="pdfPages">
+            <canvas id="pdfCanvas"></canvas>
+            <canvas id="pdfCanvas2" hidden></canvas>
+          </div>
+          <div id="pdfContinuous" hidden></div>
+        </div>
+      </div>
+
+      <div class="comic-container" id="comicContainer" hidden>
+        <div class="comic-stage" id="comicStage">
+          <div class="page-pair" id="comicPages">
+            <img id="comicImage" alt="漫画页" />
+            <img id="comicImage2" alt="漫画页" hidden />
+          </div>
+        </div>
+        <div class="comic-toolbar">
+          <button class="btn btn-ghost" id="comicPrevBtn">← 上一页</button>
+          <span id="comicIndicator">1 / 1</span>
+          <button class="btn btn-ghost" id="comicNextBtn">下一页 →</button>
+          <select id="comicFitSelect" class="select-sm">
+            <option value="height">适应高度</option>
+            <option value="width">适应宽度</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 翻页动效层 -->
+      <div class="page-turn-layer" id="pageTurnLayer" hidden>
+        <div class="pt-fade" id="ptFade"></div>
+      </div>
+      <div class="page-flash" id="pageFlash"></div>
+    </div>
+
+    <div class="reader-statusbar" id="readerStatusbar">
+      <span id="statusLeft"></span>
+      <span id="statusTime" class="status-time"></span>
+      <div class="progress-track" id="progressTrack"><div class="progress-fill" id="progressFill"></div></div>
+      <span id="statusRight">0%</span>
+    </div>
+  </div>
+
+  <!-- 选区浮动工具条 -->
+  <div class="selection-toolbar" id="selectionToolbar" hidden>
+    <div class="st-colors" role="group" aria-label="标注颜色">
+      <button class="hl-dot hl-yellow" data-color="yellow" title="黄色"></button>
+      <button class="hl-dot hl-green" data-color="green" title="绿色"></button>
+      <button class="hl-dot hl-pink" data-color="pink" title="粉色"></button>
+      <button class="hl-dot hl-blue" data-color="blue" title="蓝色"></button>
+      <button class="hl-dot hl-purple" data-color="purple" title="紫色"></button>
+      <button class="hl-dot hl-orange" data-color="orange" title="橙色"></button>
+    </div>
+    <span class="sel-divider"></span>
+    <div class="st-styles" role="group" aria-label="标注样式">
+      <button class="st-btn" data-style="highlight" title="荧光底色高亮">高亮</button>
+      <button class="st-btn" data-style="underline" title="直线下划线">下划线</button>
+      <button class="st-btn" data-style="wavy" title="波浪下划线">波浪线</button>
+      <button class="st-btn" data-style="strike" title="删除线">删除线</button>
+    </div>
+    <span class="sel-divider"></span>
+    <button class="sel-action" id="addNoteBtn">写笔记</button>
+    <button class="sel-action" id="dictLookupBtn">查词</button>
+    <button class="sel-action" id="copyTextBtn">复制</button>
+    <button class="sel-action" id="setSelectionStartBtn">设起点</button>
+    <button class="sel-action" id="setSelectionEndBtn">设终点</button>
+  </div>
+  <div class="cross-page-banner" id="crossPageBanner" hidden>
+    <span>已记住起点 · 翻到本页后，长按并拖选结尾文字即可接上</span>
+    <button type="button" id="crossPageCancelBtn">取消</button>
+  </div>
+
+  <!-- 脚注 / 尾注浮层 -->
+  <div class="footnote-popover" id="footnotePopover" hidden>
+    <div class="fp-label">注释</div>
+    <div class="fp-body" id="footnoteBody"></div>
+    <div class="fp-actions">
+      <button class="sel-action" id="footnoteJumpBtn">跳到注释位置</button>
+      <button class="sel-action" id="footnoteCloseBtn">关闭</button>
+    </div>
+  </div>
+
+  <!-- 查词结果浮层 -->
+  <div class="dict-popover" id="dictPopover" hidden>
+    <div class="dict-head">
+      <div class="dict-head-main">
+        <span class="dict-word" id="dictWord">查词</span>
+        <div class="dict-phon" id="dictPhon"></div>
+        <div class="dict-sub" id="dictSub"></div>
+      </div>
+      <button class="icon-btn dict-close" id="dictCloseBtn" title="关闭 (Esc)">×</button>
+    </div>
+    <div class="dict-tabs" id="dictTabs" role="tablist" hidden></div>
+    <div class="dict-body" id="dictBody"></div>
+    <div class="dict-actions">
+      <span class="dict-note" id="dictNote"></span>
+      <button class="btn btn-ghost btn-sm" id="dictCopyBtn" disabled>复制释义</button>
+      <button class="btn btn-primary btn-sm" id="dictSaveBtn" disabled>存入生词本</button>
+    </div>
+  </div>
+
+  <!-- 插图 / 漫画灯箱 -->
+  <div class="image-lightbox" id="imageLightbox" hidden>
+    <div class="lb-toolbar">
+      <button class="icon-btn" id="lbZoomOut" title="缩小">−</button>
+      <button class="icon-btn" id="lbZoomIn" title="放大">+</button>
+      <button class="icon-btn" id="lbReset" title="还原">1:1</button>
+      <button class="icon-btn" id="lbClose" title="关闭 (Esc)">×</button>
+    </div>
+    <img id="lightboxImg" alt="插图预览" draggable="false" />
+    <div class="lb-caption" id="lightboxCaption"></div>
+  </div>
+
+  <!-- 已有高亮的操作气泡 -->
+  <div class="highlight-popover" id="highlightPopover" hidden>
+    <div class="hp-card-head">
+      <span id="hpContext">笔记</span>
+      <button type="button" class="hp-more-btn" id="hpMoreBtn" aria-expanded="false">更多</button>
+    </div>
+    <div class="hp-note-preview" id="hpNotePreview"></div>
+    <div class="hp-more-panel" id="hpMorePanel" hidden>
+      <div class="hp-row">
+        <span class="hp-label">颜色</span>
+        <button class="hl-dot hl-yellow" data-hp-color="yellow" title="黄色"></button>
+        <button class="hl-dot hl-green" data-hp-color="green" title="绿色"></button>
+        <button class="hl-dot hl-pink" data-hp-color="pink" title="粉色"></button>
+        <button class="hl-dot hl-blue" data-hp-color="blue" title="蓝色"></button>
+        <button class="hl-dot hl-purple" data-hp-color="purple" title="紫色"></button>
+        <button class="hl-dot hl-orange" data-hp-color="orange" title="橙色"></button>
+      </div>
+      <div class="hp-row hp-styles">
+        <span class="hp-label">样式</span>
+        <button class="hp-style-btn" data-hp-style="highlight" title="荧光底色高亮">高亮</button>
+        <button class="hp-style-btn" data-hp-style="underline" title="直线下划线">下划线</button>
+        <button class="hp-style-btn" data-hp-style="wavy" title="波浪下划线">波浪线</button>
+        <button class="hp-style-btn" data-hp-style="strike" title="删除线">删除线</button>
+      </div>
+      <div class="hp-row">
+        <span class="hp-label">整理</span>
+        <button class="sel-action" id="hpStarBtn" title="标星后会在笔记面板置顶">标星</button>
+      </div>
+    </div>
+    <div class="hp-actions">
+      <button class="sel-action" id="hpNoteBtn">编辑</button>
+      <button class="sel-action" id="hpSideBtn">笔记栏</button>
+      <button class="sel-action" id="hpCopyBtn" title="复制摘录与笔记">复制</button>
+      <button class="sel-action danger" id="hpDeleteBtn">删除</button>
+    </div>
+  </div>
+
+  <!-- 笔记弹窗 -->
+  <div class="modal-overlay" id="noteModal" hidden>
+    <div class="modal modal-note">
+      <h3 id="noteModalTitle">添加笔记</h3>
+      <div class="quote-text" id="noteQuote"></div>
+      <div class="note-mark-row" id="noteStyleRow">
+        <span class="nm-label">样式</span>
+        <div class="st-styles" role="group" aria-label="标注样式">
+          <button class="st-btn" data-nstyle="highlight">高亮</button>
+          <button class="st-btn" data-nstyle="underline">下划线</button>
+          <button class="st-btn" data-nstyle="wavy">波浪线</button>
+          <button class="st-btn" data-nstyle="strike">删除线</button>
+        </div>
+        <div class="note-color-row" id="noteColorRow" role="group" aria-label="标注颜色">
+          <button class="hl-dot hl-yellow" data-ncolor="yellow" title="黄色"></button>
+          <button class="hl-dot hl-green" data-ncolor="green" title="绿色"></button>
+          <button class="hl-dot hl-pink" data-ncolor="pink" title="粉色"></button>
+          <button class="hl-dot hl-blue" data-ncolor="blue" title="蓝色"></button>
+          <button class="hl-dot hl-purple" data-ncolor="purple" title="紫色"></button>
+          <button class="hl-dot hl-orange" data-ncolor="orange" title="橙色"></button>
+        </div>
+      </div>
+      <textarea id="noteInput" rows="5" placeholder="写下你的想法…（Ctrl + Enter 保存）"></textarea>
+      <div class="note-tags" id="noteTags">
+        <span class="note-tags-label">标签</span>
+        <span class="note-tag-list" id="noteTagList"></span>
+        <input id="noteTagInput" type="text" maxlength="24" placeholder="输入标签后回车，如：伏笔" autocomplete="off" />
+      </div>
+      <div class="note-tag-suggest" id="noteTagSuggest"></div>
+      <div class="note-modal-extra">
+        <label class="check-row"><input type="checkbox" id="noteStarCheck" /> 星标置顶</label>
+        <span class="note-charcount" id="noteCharCount">0 / 2000</span>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost btn-danger" id="noteDeleteBtn" hidden>删除这条</button>
+        <span class="modal-spacer"></span>
+        <button class="btn btn-ghost" id="noteCancelBtn">取消</button>
+        <button class="btn btn-primary" id="noteSaveBtn">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 通用确认弹窗 -->
+  <div class="modal-overlay" id="confirmModal" hidden>
+    <div class="modal modal-confirm">
+      <h3 id="confirmTitle">确认操作</h3>
+      <p class="confirm-text" id="confirmText"></p>
+      <div class="modal-actions">
+        <span class="modal-spacer"></span>
+        <button class="btn btn-ghost" id="confirmCancelBtn">取消</button>
+        <button class="btn btn-danger-solid" id="confirmOkBtn">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 编辑书籍信息 -->
+  <div class="modal-overlay" id="bookEditModal" hidden>
+    <div class="modal modal-edit">
+      <div class="modal-header"><h3>编辑书籍信息</h3><button class="icon-btn" id="editCloseBtn">×</button></div>
+      <div class="edit-grid">
+        <label>书名<input id="editTitleInput" type="text" maxlength="200" /></label>
+        <label>作者<input id="editAuthorInput" type="text" maxlength="120" /></label>
+        <label>阅读状态
+          <select id="editStatusSelect" class="select-sm">
+            <option value="unread">未读</option>
+            <option value="reading">在读</option>
+            <option value="finished">已读完</option>
+          </select>
+        </label>
+        <label>标签（用逗号分隔）<input id="editTagsInput" type="text" placeholder="例如：小说, 历史, 收藏" /></label>
+        <label>自定义封面
+          <div class="cover-edit-row">
+            <img id="editCoverPreview" alt="封面预览" />
+            <input id="editCoverInput" type="file" accept="image/*" />
+          </div>
+        </label>
+      </div>
+      <div class="modal-actions">
+        <span class="modal-spacer"></span>
+        <button class="btn btn-ghost" id="editCancelBtn">取消</button>
+        <button class="btn btn-primary" id="editSaveBtn">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 阅读统计 -->
+  <div class="modal-overlay" id="statsModal" hidden>
+    <div class="modal modal-stats">
+      <div class="modal-header"><h3>阅读统计</h3><button class="icon-btn" id="statsCloseBtn">×</button></div>
+      <div id="statsBody" class="stats-body"></div>
+    </div>
+  </div>
+
+  <!-- 数据、备份与桌面设置 -->
+  <div class="modal-overlay" id="dataModal" hidden>
+    <div class="modal modal-data">
+      <div class="modal-header"><h3>数据与备份</h3><button class="icon-btn" id="dataModalCloseBtn">×</button></div>
+      <div class="data-section">
+        <h4>书库迁移</h4>
+        <p class="data-desc">备份包含全部书籍文件、阅读进度、标注笔记、标签与阅读统计。</p>
+        <div class="data-row">
+          <button class="btn btn-primary btn-sm" id="exportBackupBtn">导出书库备份（ZIP）</button>
+          <button class="btn btn-ghost btn-sm" id="importBackupBtn">从备份恢复</button>
+          <input type="file" id="importBackupInput" accept=".zip" hidden />
+        </div>
+      </div>
+      <div class="data-section">
+        <h4>自动快照</h4>
+        <p class="data-desc">每 5 分钟自动留下最近 8 份书库数据快照，仅包含进度、笔记、标签、设置与统计。恢复前会先确认，原始书籍文件不受影响。</p>
+        <div class="data-row">
+          <button class="btn btn-ghost btn-sm" id="autoBackupCreateBtn">立即创建快照</button>
+          <span class="data-desc" id="autoBackupHint"></span>
+        </div>
+        <div class="auto-backup-list" id="autoBackupList"></div>
+      </div>
+      <div class="data-section">
+        <h4>WebDAV 云同步</h4>
+        <div class="edit-grid">
+          <label>服务器地址<input id="webdavUrlInput" type="url" placeholder="https://dav.example.com/remote/inkreader" /></label>
+          <label>用户名<input id="webdavUserInput" type="text" autocomplete="off" /></label>
+          <label>密码 / 应用密码<input id="webdavPassInput" type="password" autocomplete="off" /></label>
+        </div>
+        <div class="data-row">
+          <button class="btn btn-ghost btn-sm" id="webdavSaveBtn">保存配置</button>
+          <button class="btn btn-primary btn-sm" id="webdavUploadBtn">上传备份到云端</button>
+          <button class="btn btn-ghost btn-sm" id="webdavRestoreBtn">从云端恢复</button>
+          <button class="btn btn-primary btn-sm" id="webdavSyncBtn">同步进度与笔记</button>
+          <label class="check-row"><input type="checkbox" id="webdavAutoToggle" /> 自动同步</label>
+        </div>
+        <p class="data-desc" id="webdavHint">完整备份为 inkreader-backup.zip；“同步进度与笔记”会同步轻量元数据与缺失的电子书原文件。原文件按内容哈希增量上传，另一设备缺失时可自动下载恢复；进度取最近阅读的一端，书签/标注/标签合并保留；删除通过 180 天墓碑同步，较新的重新导入会恢复书籍。</p>
+      </div>
+      <div class="data-section" id="desktopSection" hidden>
+        <h4>桌面与窗口</h4>
+        <div class="data-row wrap">
+          <label class="check-row"><input type="checkbox" id="trayCloseToggle" /> 关闭窗口时最小化到托盘</label>
+          <button class="btn btn-ghost btn-sm" id="alwaysOnTopBtn">窗口置顶</button>
+          <button class="btn btn-ghost btn-sm" id="miniModeBtn">迷你阅读窗</button>
+        </div>
+        <p class="data-desc">全局快捷键：Ctrl+Alt+Shift+I 显示 / 隐藏窗口；迷你窗为置顶小窗，适合边工作边看。</p>
+      </div>
+      <div class="data-section">
+        <h4>版本更新</h4>
+        <div class="edit-grid">
+          <label>更新源地址（可选，返回 JSON：version / url / notes）<input id="updateUrlInput" type="url" placeholder="https://example.com/inkreader-update.json" /></label>
+        </div>
+        <div class="data-row">
+          <button class="btn btn-ghost btn-sm" id="checkUpdateBtn">保存并检查更新</button>
+          <span class="data-desc" id="updateResult"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 迷你窗退出 -->
+  <button class="mini-exit-btn" id="miniExitBtn" hidden>还原窗口</button>
+
+  <!-- 快捷键帮助 -->
+  <div class="modal-overlay" id="helpModal" hidden>
+    <div class="modal modal-help">
+      <div class="modal-header"><h3>使用帮助</h3><button class="icon-btn" id="closeHelpBtn">×</button></div>
+      <div class="help-mobile" id="helpMobile">
+        <div class="hm-title">手机阅读手势</div>
+        <div class="hm-row"><b>轻点左侧 / 右侧</b><span>上一页 / 下一页</span></div>
+        <div class="hm-row"><b>左右滑动</b><span>跟手翻页，松手超过 1/5 页宽即翻过</span></div>
+        <div class="hm-row"><b>轻点正中间</b><span>隐藏 / 显示顶部与底部工具栏</span></div>
+        <div class="hm-row"><b>底部「目录」</b><span>章节、书签、笔记、书内搜索</span></div>
+        <div class="hm-row"><b>底部「版式 Aa」</b><span>字体、字号、行距、段距、亮度、背景色</span></div>
+        <div class="hm-row"><b>长按选中正文</b><span>高亮、写笔记、查词、朗读</span></div>
+        <div class="hm-row"><b>双指捏合 / 双击</b><span>正文捏合调字号；PDF、漫画、插图缩放看细节</span></div>
+        <div class="hm-row"><b>系统返回键</b><span>逐层关闭面板、抽屉，最后回到书架</span></div>
+        <p class="hm-tip">支持 EPUB / PDF / MOBI / AZW3 / TXT / FB2 / CBZ / CBR / MD / HTML；导入、备份、WebDAV、朗读等在「设置」中。</p>
+      </div>
+      <div class="help-grid">
+        <div><kbd>←</kbd> <kbd>→</kbd></div><div>上一页 / 下一页（滚动模式切章）</div>
+        <div><kbd>↑</kbd> <kbd>↓</kbd></div><div>滚动模式下上下滚一屏</div>
+        <div><kbd>滚轮</kbd></div><div>翻页书本 / PDF / 漫画模式翻页</div>
+        <div><kbd>Ctrl + 滚轮</kbd></div><div>快速调整字号</div>
+        <div><kbd>点击左 / 右页</kbd></div><div>按书脊分左右翻页，悬停有方向提示；点书脊不翻页</div>
+        <div><kbd>拖动 / 滑动</kbd></div><div>页面跟随手指或鼠标移动，松手超过 1/5 页宽即翻页</div>
+        <div><kbd>双指捏合 / 双击</kbd></div><div>PDF、漫画、插图缩放松开查看细节</div>
+        <div><kbd>Alt + ←</kbd></div><div>返回上一个阅读位置（目录、搜索、脚注跳转后）</div>
+        <div><kbd>?</kbd></div><div>显示本帮助</div>
+        <div><kbd>Esc</kbd></div><div>关闭抽屉 / 弹窗 / 退出沉浸 / 关闭灯箱 / 停止朗读</div>
+      </div>
+      <div class="shortcut-head"><span>自定义快捷键（点击右侧按键后按下新键，Esc 取消）</span><button class="btn btn-ghost btn-sm" id="resetShortcutsBtn">恢复默认</button></div>
+      <div class="shortcut-config" id="shortcutConfig"></div>
+      <p class="help-tip">选中正文可添加<b>高亮 / 下划线 / 波浪线 / 删除线</b>（黄、绿、粉、蓝、紫、橙六色）、写笔记、<b>查词</b>（拼音/音标与发音、现代释义、古义书证、说文解字、康熙字典、组词与外文翻译，可一键存入生词本）；<b>点击正文里已标注的文字</b>可改颜色、换样式、编辑笔记、标星、复制或删除；笔记支持标签、星标置顶、搜索摘录/笔记/标签，按颜色、样式、标签、章节筛选，批量标星与删除、多步撤销，可导出 Markdown / Word / PDF。点击脚注链接弹出注释并可跳转；点击插图放大查看。</p>
+    </div>
+  </div>
+
+  <!-- 导入弹窗 -->
+  <div class="modal-overlay" id="importModal" hidden>
+    <div class="modal modal-import">
+      <div class="modal-header"><h3>导入电子书</h3><button class="icon-btn" id="closeImportBtn">×</button></div>
+      <!-- 手机端大按钮入口（窄屏时由 mobile/ui.js 填充并显示） -->
+      <div class="ink-import-actions" id="inkImportActions" hidden></div>
+      <div class="dropzone" id="importDropzone">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" width="42" height="42"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
+        <p>拖放文件到这里，或 <button class="link-btn" id="chooseFilesBtn">点击选择文件</button></p>
+        <p id="nativePickRow" hidden style="margin-top:12px">
+          <button class="btn btn-ghost btn-sm" id="nativeFilesBtn">浏览本机文件…</button>
+          <button class="btn btn-ghost btn-sm" id="nativeDirBtn">浏览本机目录…</button>
+        </p>
+        <small>可一次导入多本，支持 EPUB / PDF / MOBI / AZW3 / TXT / FB2 / CBZ / CBR / MD / HTML</small>
+      </div>
+      <div class="dir-import">
+        <label for="dirPathInput">或从本机目录批量导入</label>
+        <div class="dir-row">
+          <input id="dirPathInput" type="text" placeholder="例如 D:\Books" />
+          <button class="btn btn-ghost" id="dirImportBtn">扫描导入</button>
+        </div>
+      </div>
+      <div class="import-progress" id="importProgress" hidden>
+        <div class="ip-head"><span id="importProgressText">准备导入…</span><button class="ip-cancel" id="importCancelBtn" type="button">取消</button></div>
+        <div class="ip-track"><i id="importProgressBar"></i></div>
+        <div class="ip-results" id="importResultList"></div>
+        <div class="modal-actions" id="importDoneActions" hidden>
+          <button class="btn btn-ghost" id="importAgainBtn">继续导入</button>
+          <button class="btn btn-primary" id="importDoneBtn">查看书架</button>
+        </div>
+      </div>
+      <div class="import-log" id="importLog" hidden></div>
+    </div>
+  </div>
+
+  <!-- 全局拖放遮罩 -->
+  <div class="global-drop" id="globalDrop" hidden><div>松开鼠标即可导入电子书</div></div>
+
+  <!-- 打开书籍：拿起并翻开 -->
+  <div class="book-open-overlay" id="bookOpenOverlay" hidden aria-hidden="true">
+    <div class="bo-stage">
+      <div class="bo-book" id="boBook">
+        <div class="bo-pages">
+          <div class="bo-page-right">
+            <span class="bo-eyebrow">墨阅 · 藏书</span>
+            <strong class="bo-page-title" id="boPageTitle"></strong>
+            <span class="bo-page-author" id="boPageAuthor"></span>
+            <span class="bo-page-lines"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+          </div>
+        </div>
+        <div class="bo-cover" id="boCover">
+          <div class="bo-cover-front"><img id="boCoverImg" alt="" draggable="false" /></div>
+          <div class="bo-cover-back">
+            <span class="bo-cover-back-mark">墨阅</span>
+            <span class="bo-cover-back-line"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 提示条 -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <input type="file" id="fileInput" multiple hidden accept=".epub,.pdf,.mobi,.azw,.azw3,.txt,.md,.fb2,.zip,.cbz,.cbr,.html,.htm" />
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

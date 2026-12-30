@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+mobile/node_modules/
+
+# Build outputs and local caches
+dist/
+mobile/www/
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/capacitor-cordova-android-plugins/
+mobile/android/local.properties
+mobile/.chrome-profile/
+.codegraph/
+.workbuddy/
+%SystemDrive%/
+NVIDIA Corporation/
+*.log
+
+# User data, credentials, and local samples
+data/
+samples/
+mobile/test/shots/
+.env
+.env.*
+*.pem
+*.key
