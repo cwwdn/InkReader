@@ -3816,7 +3816,8 @@ export class Reader {
     if (token !== this._bookPagesToken || this.type !== 'reflowable' || !this.book?.chapters?.length) return;
     const viewport = $('chapterViewport');
     if (!viewport) return;
-    const { pageWidth, spread } = this.getPageMetrics();
+    const { pageWidth } = this.getPageMetrics();
+    const spread = this.settings.viewMode === 'paginated' && this.isSpread();
     const cssRoot = getComputedStyle(document.documentElement);
     const pageHeight = parseFloat(cssRoot.getPropertyValue('--page-height')) || 485;
     const signature = [this.bookId, this.book.chapters.length, pageWidth, pageHeight, spread, this.settings.fontSize, this.settings.lineHeight, this.settings.paragraphSpacing, this.settings.viewMode].join('|');
@@ -3834,7 +3835,11 @@ export class Reader {
         const data = await this.fetchChapter(i);
         if (token !== this._bookPagesToken) return;
         probe.innerHTML = `${data.css ? `<style>@layer book{${data.css}}</style>` : ''}${data.html || '<p></p>'}`;
-        const cols = Math.max(1, Math.ceil((probe.scrollHeight - 2) / pageHeight));
+        const images = probe.querySelectorAll('img');
+        const copy = probe.cloneNode(true);
+        copy.querySelectorAll('style, script').forEach(el => el.remove());
+        const imageOnly = images.length === 1 && copy.textContent.replace(/\s+/g, '').length < 20;
+        const cols = imageOnly ? 1 : Math.max(1, Math.ceil((probe.scrollHeight - 2) / pageHeight));
         counts.push(spread ? Math.ceil(cols / 2) : cols);
         if (i % 8 === 7) await new Promise(resolve => setTimeout(resolve, 0));
       }

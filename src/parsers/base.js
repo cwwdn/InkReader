@@ -122,13 +122,18 @@ export async function adaptLingoParser({ parser, bookId, assetsDir, fallbackTitl
   };
   walk(toc);
 
-  // 补齐目录中缺失的 spine 章节
+  // 补齐目录中缺失的 spine 章节。纯图片漫画 MOBI 往往没有目录项，必须直接按 spine 建章，
+  // 不能调用依赖 href 解析的 addChapter('', '')，否则一本书会变成 0 章而无法打开。
   spine.forEach((item, i) => {
-    if (!chapters.some(c => c.spineIndex === i && !c.selector)) {
-      addChapter('', '', 0);
+    if (!chapters.some(c => c.spineIndex === i)) {
+      chapters.push({
+        id: `c${chapters.length}`, index: chapters.length, spineIndex: i,
+        title: '', selector: '', level: 0, href: item?.href || ''
+      });
     }
   });
-  if (!chapters.length) spine.forEach((_, i) => addChapter('', '', 0));
+  chapters.sort((a, b) => a.spineIndex - b.spineIndex || 0);
+  chapters.forEach((c, i) => { c.index = i; c.id = `c${i}`; });
 
   const loadChapter = async (spineIndex) => {
     const item = spine[spineIndex];
