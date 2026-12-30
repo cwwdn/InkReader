@@ -39,6 +39,7 @@ let settings = {
   pageEffect: 'flip', customBg: '',
   pdfTrim: false,
   pdfFlow: 'single',
+  comicFlow: 'single',
   webdavAuto: false,
   customFontName: '',
   themeAuto: 'off', themeDay: 'light', themeNight: 'dark', shelfTheme: 'wood', shortcuts: {},
@@ -312,6 +313,10 @@ function applyReaderCss() {
   syncSeg('#viewModeOptions', settings.viewMode);
   syncSeg('#pageModeOptions', settings.pageMode || 'spread');
   syncSeg('#pageEffectOptions', settings.pageEffect || 'flip');
+  const activeTurnMode = activeReader?.getTurnMode
+    ? activeReader.getTurnMode()
+    : (settings.viewMode === 'scroll' ? 'vscroll' : (settings.pageEffect || 'flip'));
+  syncSeg('#turnModeOptions', activeTurnMode);
   syncSeg('#coverSingleOptions', settings.coverSingle === false ? 'no' : 'yes');
   syncSeg('#comicDirOptions', settings.comicDirection || 'ltr');
   syncSeg('#indentOptions', settings.indent === false ? 'no' : 'yes');
@@ -1461,6 +1466,18 @@ function bindEvents() {
     syncCustomFontUi('');
     toast('已移除自定义字体');
   };
+  $('turnModeOptions')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-val]');
+    if (!btn) return;
+    const val = btn.dataset.val;
+    if (activeReader?.setTurnMode) {
+      activeReader.setTurnMode(val);
+    } else if (val === 'vscroll') {
+      saveSettings({ viewMode: 'scroll', pdfFlow: 'continuous', comicFlow: 'continuous' });
+    } else {
+      saveSettings({ viewMode: 'paginated', pdfFlow: 'single', comicFlow: 'single', pageEffect: val });
+    }
+  });
   bindSeg('#viewModeOptions', 'viewMode');
   bindSeg('#pageModeOptions', 'pageMode');
   bindSeg('#pageEffectOptions', 'pageEffect');

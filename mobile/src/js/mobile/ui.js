@@ -38,6 +38,14 @@ const FONTS = [
 const FONT_PRESETS = [['小', 14], ['标准', 18], ['大', 22], ['超大', 28]];
 const BG_PRESETS = ['#fbf6ec', '#f3effa', '#e3f0e2', '#f2e4c9', '#131c2b', '#000000'];
 
+const TURN_MODES = [
+  ['flip', '仿真'],
+  ['slide', '左右滑动'],
+  ['vscroll', '上下滑动'],
+  ['fade', '淡入'],
+  ['none', '无动画']
+];
+
 const SEGMENTS = [
   ['fontFamilyOptions', '字体', FONTS.map(([v, l]) => [v, l])],
   ['indentOptions', '首行缩进', [['yes', '缩进两字'], ['no', '不缩进']]],
@@ -70,7 +78,16 @@ function buildSheet() {
           <button data-act="shelf">返回书架</button>
         </div>
       </div>
+      <div class="ims-more-turn" id="inkMMoreTurn">
+        <div class="ims-more-turn-label">翻页模式</div>
+        <div class="ims-seg" data-mirror="turnModeOptions">${TURN_MODES.map(([v, label]) =>
+          `<button data-val="${v}">${label}</button>`).join('')}</div>
+      </div>
       <div class="ims-body">
+        ${sec('翻页模式')}
+          <div class="ims-seg" data-mirror="turnModeOptions">${TURN_MODES.map(([v, label]) =>
+            `<button data-val="${v}">${label}</button>`).join('')}</div>
+        </section>
         ${sec('字号', '<span class="ims-val" id="inkMFontVal">18px</span>')}
           <div class="ims-font-row">
             <button class="ims-step" data-act="fontDown">A−</button>
@@ -196,6 +213,13 @@ function syncSheet() {
   sheet.querySelectorAll('[data-font-preset]').forEach(b =>
     b.classList.toggle('active', Number(b.dataset.fontPreset) === fs));
   for (const seg of sheet.querySelectorAll('.ims-seg')) {
+    if (seg.dataset.mirror === 'turnModeOptions') {
+      const activeMode = window.inkReader?.getTurnMode
+        ? window.inkReader.getTurnMode()
+        : (document.querySelector('#turnModeOptions button.active')?.dataset.val || 'flip');
+      seg.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.val === activeMode));
+      continue;
+    }
     const mirror = document.getElementById(seg.dataset.mirror);
     if (!mirror) continue;
     const active = mirror.querySelector('button.active')?.dataset.val;
@@ -300,7 +324,13 @@ sheet.addEventListener('click', (e) => {
   }
   const seg = e.target.closest('.ims-seg button');
   if (seg) {
-    const mirror = document.getElementById(seg.closest('.ims-seg').dataset.mirror);
+    const mirrorId = seg.closest('.ims-seg').dataset.mirror;
+    if (mirrorId === 'turnModeOptions' && window.inkReader?.setTurnMode) {
+      window.inkReader.setTurnMode(seg.dataset.val);
+      setTimeout(syncSheet, 30);
+      return;
+    }
+    const mirror = document.getElementById(mirrorId);
     mirror?.querySelector(`button[data-val="${seg.dataset.val}"]`)?.click();
     setTimeout(syncSheet, 30);
   }

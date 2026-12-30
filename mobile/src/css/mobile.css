@@ -120,7 +120,7 @@ button, a, input, select, textarea { touch-action: manipulation; }
   .pdf-toolbar .icon-btn { width: 32px; height: 30px; flex: 0 0 auto; }
   .pdf-toolbar .toolbar-divider { margin: 0 2px; flex: 0 0 auto; }
   .pdf-toolbar input[type="number"] { width: 44px; flex: 0 0 auto; height: 30px; padding: 2px; }
-  #pdfFitBtn, #pdfFlowBtn, #pdfTrimBtn, #pdfManualCropBtn { width: auto; min-width: 46px; padding: 0 8px; white-space: nowrap; flex: 0 0 auto; font-size: 11px; }
+  #pdfFitBtn, #pdfTurnBtn, #pdfFlowBtn, #pdfTrimBtn, #pdfManualCropBtn { width: auto; min-width: 46px; padding: 0 8px; white-space: nowrap; flex: 0 0 auto; font-size: 11px; }
   #pdfSpreadBtn { display: none !important; }
   #pdfZoomVal { min-width: 38px; text-align: center; flex: 0 0 auto; }
   #pdfPageTotal { white-space: nowrap; flex: 0 0 auto; }
@@ -369,8 +369,11 @@ button, a, input, select, textarea { touch-action: manipulation; }
     white-space: nowrap; touch-action: manipulation;
   }
   .ims-quick button:active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
-  /* 「版式」只放阅读样式；辅助入口统一收进「更多」，两处不再重复。 */
-  .ink-m-sheet[data-mode="style"] .ims-quick-wrap { display: none; }
+  /* 「版式」只放阅读样式；辅助入口统一收进「更多」，且「更多」额外提供全格式通用的翻页模式切换。 */
+  .ims-more-turn { padding: 4px 16px 14px; border-top: 1px solid var(--border); }
+  .ims-more-turn-label { font-size: 12px; font-weight: 600; color: var(--muted); margin: 8px 0 8px; }
+  .ink-m-sheet[data-mode="style"] .ims-quick-wrap,
+  .ink-m-sheet[data-mode="style"] .ims-more-turn { display: none; }
   .ink-m-sheet[data-mode="more"] .ims-body { display: none; }
   .ink-m-sheet[data-mode="more"] .ims-card { max-height: none; }
   .ink-m-sheet[data-mode="more"] .ims-quick-wrap::after { display: none; }
@@ -418,4 +421,22 @@ button, a, input, select, textarea { touch-action: manipulation; }
 /* 极窄屏：优先保证搜索框可用宽度 */
 @media (max-width: 380px) {
   .topbar-search { flex: 1 1 90px; }
+}
+
+/* 移动端底栏、胶囊按钮与溢出菜单的柔和过渡动效 */
+@media (max-width: 900px), (hover: none) and (pointer: coarse) and (max-width: 1200px) {
+  @keyframes inkBarUp {
+    from { opacity: 0; transform: translate3d(0, 12px, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+  }
+  @keyframes inkShowPillIn {
+    from { opacity: 0; transform: translateX(-50%) translateY(8px); }
+    to { opacity: 1; transform: translateX(-50%) translateY(0); }
+  }
+  .ink-m-overflow-panel:not([hidden]) { animation: inkMenuPop .14s cubic-bezier(.22, 1, .36, 1); transform-origin: top right; }
+  .ink-m-bar { animation: inkBarUp .17s cubic-bezier(.22, 1, .36, 1); }
+  .ink-chrome-hidden .ink-m-show { animation: inkShowPillIn .16s cubic-bezier(.22, 1, .36, 1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ink-m-overflow-panel, .ink-m-bar, .ink-m-show { animation: none !important; }
 }

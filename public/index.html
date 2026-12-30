@@ -256,6 +256,16 @@
           <label>页边距 <span class="setting-value" id="pageMarginVal">28px</span></label>
           <input type="range" id="pageMarginRange" min="12" max="64" step="4" />
         </div>
+        <div class="setting-group" id="turnModeGroup">
+          <label>翻页模式</label>
+          <div class="segmented" id="turnModeOptions">
+            <button data-val="flip" class="active">仿真</button>
+            <button data-val="slide">左右滑动</button>
+            <button data-val="vscroll">上下滑动</button>
+            <button data-val="fade">淡入</button>
+            <button data-val="none">无动画</button>
+          </div>
+        </div>
         <div class="setting-group" id="viewModeGroup">
           <label>阅读方式</label>
           <div class="segmented" id="viewModeOptions">
@@ -326,11 +336,17 @@
       <button class="pager-arrow pager-next" id="pagerNext" aria-label="下一页" title="下一页">›</button>
       <div class="reflow-container" id="reflowContainer" hidden>
         <div class="chapter-viewport" id="chapterViewport">
+          <div class="page-running-head" id="pageRunningHead" aria-hidden="true"></div>
           <div class="page-clip" id="pageClip">
             <article class="chapter-content" id="chapterContent"></article>
           </div>
+          <div class="page-running-foot" id="pageRunningFoot" aria-hidden="true">
+            <span id="pageFootLeft"></span>
+            <span id="pageFootRight"></span>
+          </div>
           <div class="turn-hint turn-hint-prev" id="turnHintPrev">‹</div>
           <div class="turn-hint turn-hint-next" id="turnHintNext">›</div>
+          <div class="scroll-chapter-bar" id="scrollChapterBar" hidden></div>
         </div>
         <div class="chapter-nav">
           <button class="btn btn-ghost" id="prevChapterBtn">← 上一章</button>
@@ -350,7 +366,8 @@
           <span id="pdfZoomVal">120%</span>
           <button class="icon-btn" id="pdfZoomIn">+</button>
           <button class="icon-btn" id="pdfFitBtn" title="适应宽度">适宽</button>
-          <button class="icon-btn" id="pdfFlowBtn" title="切换单页 / 纵向连续滚动">连续</button>
+          <button class="icon-btn" id="pdfTurnBtn" title="切换翻页模式（仿真 / 左右滑动 / 上下滑动 / 无动画）">仿真</button>
+          <button class="icon-btn" id="pdfFlowBtn" title="切换单页翻页 / 上下滑动连续阅读">上下滑动</button>
           <button class="icon-btn" id="pdfTrimBtn" title="裁剪扫描页白边">裁白边</button>
           <button class="icon-btn" id="pdfManualCropBtn" title="手动调整 PDF 保留区域">手动裁剪</button>
           <button class="icon-btn" id="pdfSpreadBtn" title="切换 PDF 单页 / 左右双页">双页</button>
@@ -371,6 +388,7 @@
             <img id="comicImage" alt="漫画页" />
             <img id="comicImage2" alt="漫画页" hidden />
           </div>
+          <div id="comicContinuous" class="comic-continuous" hidden></div>
         </div>
         <div class="comic-toolbar">
           <button class="btn btn-ghost" id="comicPrevBtn">← 上一页</button>

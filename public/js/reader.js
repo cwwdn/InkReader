@@ -152,8 +152,87 @@ export class Reader {
   _pdfFlow() {
     return this._pdfPrefs?.flow || this.settings.pdfFlow || 'single';
   }
+  _comicFlow() {
+    return this.settings.comicFlow || 'single';
+  }
   _pdfPageMode() {
     return this._pdfPrefs?.pageMode || this.settings.pageMode || 'spread';
+  }
+  getTurnMode() {
+    if (!this.isPagedTurn()) return 'vscroll';
+    return this.pageEffect;
+  }
+  setTurnMode(mode) {
+    const valid = ['flip', 'slide', 'vscroll', 'fade', 'none'];
+    const target = valid.includes(mode) ? mode : 'flip';
+    this._cancelActiveTurnAnim?.();
+    if (this.type === 'reflowable') {
+      if (target === 'vscroll') {
+        if (this.settings.viewMode === 'paginated') {
+          this.scrollRatio = this.paginatedTotal > 1 ? this.paginatedPage / (this.paginatedTotal - 1) : 0;
+        }
+        this.ctx.saveSettings?.({ viewMode: 'scroll' });
+        requestAnimationFrame(() => {
+          const vp = $('chapterViewport');
+          if (!vp) return;
+          const max = Math.max(0, vp.scrollHeight - vp.clientHeight);
+          vp.scrollTop = max * clamp(this.scrollRatio || 0, 0, 1);
+          this._updateScrollChapterBar();
+        });
+      } else {
+        const wasScroll = this.settings.viewMode !== 'paginated';
+        if (wasScroll) {
+          const vp = $('chapterViewport');
+          if (vp) {
+            const max = vp.scrollHeight - vp.clientHeight;
+            this.scrollRatio = max > 0 ? clamp(vp.scrollTop / max, 0, 1) : 0;
+          }
+        }
+        this.ctx.saveSettings?.({ viewMode: 'paginated', pageEffect: target });
+        if (wasScroll) {
+          this.paginatedPage = clamp(Math.round((this.scrollRatio || 0) * Math.max(0, this.paginatedTotal - 1)), 0, Math.max(0, this.paginatedTotal - 1));
+          this.updatePagination();
+        }
+      }
+    } else if (this.type === 'pdf') {
+      if (target === 'vscroll') {
+        this._savePdfPrefs({ flow: 'continuous' });
+        this.ctx.saveSettings?.({ pdfFlow: 'continuous' });
+        requestAnimationFrame(() => {
+          const hit = $('pdfContinuous')?.querySelector(`[data-page="${this.page}"]`);
+          if (hit) $('pdfScroll').scrollTop = Math.max(0, hit.offsetTop - 8);
+        });
+      } else {
+        this._savePdfPrefs({ flow: 'single' });
+        this.ctx.saveSettings?.({ pdfFlow: 'single', pageEffect: target });
+      }
+    } else if (this.type === 'comic') {
+      if (target === 'vscroll') {
+        this.ctx.saveSettings?.({ comicFlow: 'continuous' });
+        requestAnimationFrame(() => {
+          const hit = $('comicContinuous')?.querySelector(`[data-page="${this.page}"]`);
+          if (hit) $('comicStage').scrollTop = Math.max(0, hit.offsetTop - 8);
+        });
+      } else {
+        this.ctx.saveSettings?.({ comicFlow: 'single', pageEffect: target });
+      }
+    }
+    this._syncTurnModeUI();
+  }
+  _syncTurnModeUI() {
+    const mode = this.getTurnMode();
+    const labels = { flip: '仿真', slide: '左右滑动', vscroll: '上下滑动', fade: '淡入', none: '无动画' };
+    document.querySelectorAll('#turnModeOptions button').forEach(b =>
+      b.classList.toggle('active', b.dataset.val === mode));
+    document.querySelectorAll('#inkMSheet .ims-seg[data-mirror="turnModeOptions"] button').forEach(b =>
+      b.classList.toggle('active', b.dataset.val === mode));
+    const pdfTurnBtn = $('pdfTurnBtn');
+    if (pdfTurnBtn) {
+      pdfTurnBtn.textContent = labels[mode] || '仿真';
+      pdfTurnBtn.classList.toggle('active', mode !== 'vscroll');
+    }
+    const pdfFlowBtn = $('pdfFlowBtn');
+    if (pdfFlowBtn) pdfFlowBtn.classList.toggle('active', this._pdfFlow() === 'continuous');
   }
   getLocation() {
     if (this.type === 'reflowable') {
@@ -304,10 +383,21 @@ export class Reader {
     document.removeEventListener('visibilitychange', this.boundVisibility);
     window.removeEventListener('pagehide', this.boundPageHide);
     $('readerStage').removeEventListener('transitionend', this.boundStageTransition);
+    this._cancelActiveTurnAnim?.();
+    clearTimeout(this._pdfPreRenderTimer);
+    this._pdfBitmapCache?.clear();
     if (this._stageRo) { this._stageRo.disconnect(); this._stageRo = null; }
     if (this._pdfContObserver) { this._pdfContObserver.disconnect(); this._pdfContObserver = null; }
     if (this._pdfContScroll) { $('pdfScroll')?.removeEventListener('scroll', this._pdfContScroll); this._pdfContScroll = null; }
     this._pdfContActive = false;
+    if (this._comicContScroll) { $('comicStage')?.removeEventListener('scroll', this._comicContScroll); this._comicContScroll = null; }
+    this._comicContActive = false;
+    if (this._boundScrollPullStart) {
+      const vp = $('chapterViewport');
+      vp?.removeEventListener('touchstart', this._boundScrollPullStart);
+      vp?.removeEventListener('touchend', this._boundScrollPullEnd);
+    }
+    if ($('scrollChapterBar')) $('scrollChapterBar').hidden = true;
     if (this.boundDocDismiss) document.removeEventListener('mousedown', this.boundDocDismiss, true);
     if (this.boundUtilityDismiss) document.removeEventListener('mousedown', this.boundUtilityDismiss, true);
     if (this.selectionHandler) document.removeEventListener('mouseup', this.selectionHandler);
@@ -364,7 +454,8 @@ export class Reader {
   isSpread() {
     const mode = this.type === 'pdf' ? this._pdfPageMode() : this.settings.pageMode;
     return mode === 'spread' && window.innerWidth >= 900 && !window.matchMedia?.(COMPACT_LAYOUT_QUERY).matches
-      && !(this.type === 'pdf' && this._pdfFlow() === 'continuous');
+      && !(this.type === 'pdf' && this._pdfFlow() === 'continuous')
+      && !(this.type === 'comic' && this._comicFlow() === 'continuous');
   }
   applySettings() {
     this.settings = this.ctx.getSettings();
@@ -374,6 +465,7 @@ export class Reader {
     const vp = $('chapterViewport');
     vp.classList.toggle('paginated', s.viewMode === 'paginated');
     vp.classList.toggle('spread', s.viewMode === 'paginated' && spread);
+    if (s.viewMode !== 'paginated') $('chapterContent').style.transform = '';
     root.setProperty('--content-width', `${s.contentWidth}px`);
     root.setProperty('--reader-font-size', `${s.fontSize}px`);
     root.setProperty('--reader-line-height', s.lineHeight);
@@ -382,7 +474,8 @@ export class Reader {
     root.setProperty('--reader-brightness', `${s.brightness || 100}%`);
     $('chapterContent').classList.toggle('no-indent', s.indent === false);
     $('pdfTrimBtn')?.classList.toggle('active', this._pdfTrim());
-    $('pdfFlowBtn')?.classList.toggle('active', this._pdfFlow() === 'continuous');
+    this._syncTurnModeUI();
+    this._updateScrollChapterBar();
     const pdfSpreadBtn = $('pdfSpreadBtn');
     if (pdfSpreadBtn) pdfSpreadBtn.textContent = this._pdfPageMode() === 'spread' ? '双页' : '单页';
     this.layoutPagedView(true);
@@ -405,7 +498,7 @@ export class Reader {
       spread ? Math.floor((availW - outer * 2 - gap) / 2) : Math.floor(availW - outer * 2), maxW));
     const totalW = spread ? pageWidth * 2 + gap : pageWidth;
     const left = Math.max(outer, Math.floor((availW - totalW) / 2));
-    const marginV = Math.max(24, Math.round(availH * 0.06));
+    const marginV = Math.max(30, Math.round(availH * 0.058));
     const root = document.documentElement.style;
     root.setProperty('--page-width', `${pageWidth}px`);
     root.setProperty('--page-gap', `${gap}px`);
@@ -835,15 +928,54 @@ export class Reader {
     $('pdfScroll').addEventListener('wheel', this.boundWheel, { passive: false });
     $('comicStage').addEventListener('wheel', this.boundWheel, { passive: false });
 
-    // 滚动保存进度
+    // 滚动保存进度 + 实时刷新全书百分比 + 上下滑动章节边界上拉/下拉切章
     this.boundScroll = () => {
       if (this.type !== 'reflowable' || this.settings.viewMode === 'paginated') return;
       const el = $('chapterViewport');
       const max = el.scrollHeight - el.clientHeight;
       this.scrollRatio = max > 0 ? clamp(el.scrollTop / max, 0, 1) : 0;
+      if (!this._scrollUiRaf) {
+        this._scrollUiRaf = requestAnimationFrame(() => {
+          this._scrollUiRaf = 0;
+          this._updateGlobalProgressUI();
+        });
+      }
       this.scheduleSave();
     };
     $('chapterViewport').addEventListener('scroll', this.boundScroll, { passive: true });
+    this._boundScrollPullStart = (e) => {
+      if (this.type !== 'reflowable' || this.settings.viewMode === 'paginated' || e.touches?.length !== 1) {
+        this._scrollPull = null;
+        return;
+      }
+      const el = $('chapterViewport');
+      const max = Math.max(0, el.scrollHeight - el.clientHeight);
+      this._scrollPull = {
+        y: e.touches[0].clientY,
+        x: e.touches[0].clientX,
+        atTop: el.scrollTop <= 3,
+        atBottom: el.scrollTop >= max - 4
+      };
+    };
+    this._boundScrollPullEnd = (e) => {
+      const p = this._scrollPull;
+      this._scrollPull = null;
+      if (!p || this.type !== 'reflowable' || this.settings.viewMode === 'paginated') return;
+      const t = e.changedTouches?.[0];
+      if (!t) return;
+      const dy = t.clientY - p.y;
+      const dx = t.clientX - p.x;
+      if (Math.abs(dy) < 68 || Math.abs(dy) < Math.abs(dx) * 1.4) return;
+      const el = $('chapterViewport');
+      const max = Math.max(0, el.scrollHeight - el.clientHeight);
+      if (dy < 0 && p.atBottom && el.scrollTop >= max - 4 && this.chapterIndex + 1 < this.book.chapters.length) {
+        this.loadChapter(this.chapterIndex + 1, { scrollRatio: 0 });
+      } else if (dy > 0 && p.atTop && el.scrollTop <= 3 && this.chapterIndex > 0) {
+        this.loadChapter(this.chapterIndex - 1, { scrollRatio: 1 });
+      }
+    };
+    $('chapterViewport').addEventListener('touchstart', this._boundScrollPullStart, { passive: true });
+    $('chapterViewport').addEventListener('touchend', this._boundScrollPullEnd, { passive: true });
 
     // 区分「拖拽划词」与「点击翻页」
     $('readerStage').addEventListener('mousedown', (e) => {
@@ -882,17 +1014,25 @@ export class Reader {
     });
     vpEl.addEventListener('mouseleave', () => vpEl.classList.remove('turn-hint-on', 'hint-prev', 'hint-next'));
 
-    // PDF 页面点击左右半边翻页；双击切换缩放
+    // PDF 页面点击左右半边翻页；双击切换缩放（触屏点按两侧立即翻页，不再苦等 230ms）
     $('pdfScroll').onclick = (e) => {
+      if (!this.isPagedTurn()) return;
       if (wasDrag(e) || window.getSelection()?.toString().trim()) return;
       if (e.target.closest('button, input')) return;
+      if (performance.now() < this._suppressStageClickUntil) return;
       const rect = $('pdfScroll').getBoundingClientRect();
-      const side = e.clientX < rect.left + rect.width / 2 ? -1 : 1;
+      const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+      const side = relX < 0.5 ? -1 : 1;
+      const coarse = window.matchMedia?.('(hover: none), (pointer: coarse)').matches;
+      if (coarse && (relX < 0.32 || relX > 0.68)) {
+        this.turnPage(side);
+        return;
+      }
       clearTimeout(this._pdfClickTimer);
       this._pdfClickTimer = setTimeout(() => {
         if (performance.now() < this._suppressStageClickUntil) return;
         this.turnPage(side);
-      }, 230);
+      }, 190);
     };
     $('pdfScroll').ondblclick = (e) => {
       if (e.target.closest('button, input')) return;
@@ -902,20 +1042,22 @@ export class Reader {
     };
 
     // PDF 控件
-    $('pdfPrevBtn').onclick = () => this.goToPage(this.pageStep(-1));
-    $('pdfNextBtn').onclick = () => this.goToPage(this.pageStep(1));
+    $('pdfPrevBtn').onclick = () => this.isPagedTurn() ? this.turnPage(-1) : this.goToPage(this.pageStep(-1));
+    $('pdfNextBtn').onclick = () => this.isPagedTurn() ? this.turnPage(1) : this.goToPage(this.pageStep(1));
     $('pdfPageInput').onchange = () => this.goToPage(Number($('pdfPageInput').value));
-    $('pdfZoomIn').onclick = () => { this._pdfFit = false; this.zoom = clamp(this.zoom + 0.15, 0.5, 3); this.renderPdfPageNow(); };
-    $('pdfZoomOut').onclick = () => { this._pdfFit = false; this.zoom = clamp(this.zoom - 0.15, 0.5, 3); this.renderPdfPageNow(); };
+    $('pdfZoomIn').onclick = () => { this._pdfFit = false; this.zoom = clamp(this.zoom + 0.15, 0.5, 3); this._pdfBitmapCache?.clear(); this.renderPdfPageNow(); };
+    $('pdfZoomOut').onclick = () => { this._pdfFit = false; this.zoom = clamp(this.zoom - 0.15, 0.5, 3); this._pdfBitmapCache?.clear(); this.renderPdfPageNow(); };
     $('pdfFitBtn').onclick = async () => {
       const w = $('pdfScroll').clientWidth / (this.isSpread() ? 2 : 1);
       this.zoom = await fitWidthScale(this.pdfDoc, this.page, w, this.rotation);
       this._pdfFit = true;
+      this._pdfBitmapCache?.clear();
       this.renderPdfPageNow();
     };
-    $('pdfRotateBtn').onclick = () => { this.rotation = (this.rotation + 90) % 360; this._pdfFit = true; this.renderPdfPageNow(); };
+    $('pdfRotateBtn').onclick = () => { this.rotation = (this.rotation + 90) % 360; this._pdfFit = true; this._pdfBitmapCache?.clear(); this.renderPdfPageNow(); };
     $('pdfTrimBtn').onclick = () => {
       const trim = !this._pdfTrim();
+      this._pdfBitmapCache?.clear();
       this._savePdfPrefs({ trim });
       this.ctx.saveSettings?.({ pdfTrim: trim });
     };
@@ -928,23 +1070,39 @@ export class Reader {
       for (const id of ['pdfCropLeft', 'pdfCropTop', 'pdfCropRight', 'pdfCropBottom']) $(id).value = '0';
       this._updatePdfCropOverlay();
     };
-    $('pdfCropApplyBtn').onclick = () => this._applyPdfCrop();
+    $('pdfCropApplyBtn').onclick = () => { this._pdfBitmapCache?.clear(); this._applyPdfCrop(); };
     $('pdfFlowBtn').onclick = () => {
-      const prev = this._pdfFlow();
-      this._savePdfPrefs({ flow: prev === 'continuous' ? 'single' : 'continuous' });
-      this.ctx.saveSettings?.({ pdfFlow: this._pdfFlow() });
+      const nextMode = this._pdfFlow() === 'continuous' ? (this.settings.pageEffect || 'flip') : 'vscroll';
+      this.setTurnMode(nextMode);
+    };
+    if ($('pdfTurnBtn')) $('pdfTurnBtn').onclick = () => {
+      const order = ['flip', 'slide', 'vscroll', 'fade', 'none'];
+      const names = { flip: '仿真翻页', slide: '左右滑动', vscroll: '上下滑动', fade: '淡入淡出', none: '无动画' };
+      const cur = this.getTurnMode();
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      this.setTurnMode(next);
+      const el = $('pageFlash');
+      if (el) {
+        el.textContent = `翻页模式：${names[next]}`;
+        el.classList.add('show');
+        clearTimeout(this._flashTimer);
+        this._flashTimer = setTimeout(() => el.classList.remove('show'), 950);
+      }
     };
     if ($('pdfSpreadBtn')) $('pdfSpreadBtn').onclick = () => {
+      this._pdfBitmapCache?.clear();
       this._savePdfPrefs({ pageMode: this._pdfPageMode() === 'spread' ? 'single' : 'spread' });
       this.applySettings();
     };
 
     // 漫画控件
-    $('comicPrevBtn').onclick = () => this.goToPage(this.pageStep(-1));
-    $('comicNextBtn').onclick = () => this.goToPage(this.pageStep(1));
+    $('comicPrevBtn').onclick = () => this.isPagedTurn() ? this.turnPage(-1) : this.goToPage(this.pageStep(-1));
+    $('comicNextBtn').onclick = () => this.isPagedTurn() ? this.turnPage(1) : this.goToPage(this.pageStep(1));
     $('comicFitSelect').onchange = () => $('comicStage').classList.toggle('fit-width', $('comicFitSelect').value === 'width');
     $('comicStage').onclick = (e) => {
+      if (!this.isPagedTurn()) return;
       if (wasDrag(e)) return;
+      if (performance.now() < this._suppressStageClickUntil) return;
       const rect = e.currentTarget.getBoundingClientRect();
       const x = (e.clientX - rect.left) / rect.width;
       const rtl = this.settings.comicDirection === 'rtl';
@@ -952,11 +1110,16 @@ export class Reader {
       const atRight = x > 0.7;
       const dir = (rtl ? atRight : atLeft) ? -1 : (rtl ? atLeft : atRight) ? 1 : 0;
       if (!dir) return;
+      const coarse = window.matchMedia?.('(hover: none), (pointer: coarse)').matches;
+      if (coarse) {
+        this.turnPage(dir);
+        return;
+      }
       clearTimeout(this._comicClickTimer);
       this._comicClickTimer = setTimeout(() => {
         if (performance.now() < this._suppressStageClickUntil) return;
         this.turnPage(dir);
-      }, 230);
+      }, 190);
     };
     $('comicStage').ondblclick = (e) => {
       clearTimeout(this._comicClickTimer);
@@ -1064,7 +1227,7 @@ export class Reader {
       if (e.cancelable) e.preventDefault();
       return;
     }
-    if (this.type === 'reflowable' && this.settings.viewMode === 'scroll' && g.axis !== 'pinch' && g.pointers.size < 2) return;
+    if (!this.isPagedTurn() && g.axis !== 'pinch' && g.pointers.size < 2) return;
     if (g.axis === 'pinch' && g.pinch) {
       const pts = [...g.pointers.values()];
       if (pts.length >= 2) {
@@ -1114,6 +1277,7 @@ export class Reader {
       if (e.cancelable) e.preventDefault();
       g.moved = true;
       g.lastX = e.clientX;
+      g.lastY = e.clientY;
       g.lastT = performance.now();
       this.applyFollowDrag(dx, g);
     }
@@ -1162,17 +1326,60 @@ export class Reader {
     }
   }
   applyFollowDrag(dx, g) {
-    const canDir = this.canTurn(g.direction);
-    // 不可翻页方向只做小阻尼回弹，可翻页方向页面跟手移动，松手完成翻页
-    const offset = canDir ? clamp(dx * 0.62, -window.innerWidth * 0.42, window.innerWidth * 0.42) : clamp(dx * 0.16, -26, 26);
+    // 拖动中途如果正在播上一页的残留动画，先干净收尾
+    if (this._turning && this._cancelActiveTurnAnim) this._cancelActiveTurnAnim();
+    const curDir = Math.abs(dx) > 4 ? (dx < 0 ? 1 : -1) : g.direction;
+    const canDir = this.canTurn(curDir);
+    const effect = this.pageEffect;
+
+    // 1) 仿真模式：整张书页（含上下左右留白与页眉页脚）单指实时跟手卷页
+    if (effect === 'flip' && canDir) {
+      if (g.slide) { this._teardownInteractiveSlide(g.slide); g.slide = null; }
+      if (g.curl && g.curl.dir !== curDir) {
+        this._teardownInteractiveCurl(g.curl);
+        g.curl = null;
+      }
+      if (!g.curl) g.curl = this._beginInteractiveCurl(curDir);
+      if (g.curl) {
+        const span = Math.max(180, g.curl.width * 0.92);
+        const p = clamp(Math.abs(dx) / span, 0.004, 0.97);
+        const yRel = ((g.lastY ?? g.startY) - g.curl.screenMidY) / Math.max(180, g.curl.height);
+        const tilt = clamp(-yRel * 6.5 * (curDir > 0 ? 1 : -1), -6, 6);
+        this._setCurlProgress(g.curl, p, tilt);
+        return;
+      }
+    } else if (g.curl) {
+      this._teardownInteractiveCurl(g.curl);
+      g.curl = null;
+    }
+
+    // 2) 左右滑动模式：整张书页全宽全高覆盖平移 + 底层新页微视差跟进（不再只挪中间文字框）
+    if (effect === 'slide' && canDir) {
+      if (g.slide && g.slide.dir !== curDir) {
+        this._teardownInteractiveSlide(g.slide);
+        g.slide = null;
+      }
+      if (!g.slide) g.slide = this._beginInteractiveSlide(curDir);
+      if (g.slide) {
+        const p = clamp(Math.abs(dx) / Math.max(160, g.slide.width), 0.002, 0.98);
+        this._setSlideProgress(g.slide, p);
+        return;
+      }
+    } else if (g.slide) {
+      this._teardownInteractiveSlide(g.slide);
+      g.slide = null;
+    }
+
+    // 3) 淡入 / 无动画 / 首尾页边界阻尼：整页视口级轻微阻尼反馈
+    const offset = canDir
+      ? clamp(dx * 0.45, -window.innerWidth * 0.35, window.innerWidth * 0.35)
+      : clamp(dx * 0.16, -26, 26);
+    g.lastOffset = offset;
     if (this.type === 'reflowable') {
-      const content = $('chapterContent');
-      const { gap, pageWidth, spread } = this.getPageMetrics();
-      const base = -(this.paginatedPage * (pageWidth + gap) * (spread ? 2 : 1));
-      content.style.transform = `translateX(${(base + offset).toFixed(1)}px)`;
+      $('chapterViewport').style.transform = `translate3d(${offset.toFixed(1)}px, 0, 0)`;
     } else {
       const pair = this.type === 'pdf' ? $('pdfPages') : $('comicPages');
-      pair.style.transform = `translateX(${offset.toFixed(1)}px)`;
+      pair.style.transform = `translate3d(${offset.toFixed(1)}px, 0, 0)`;
     }
   }
   finishFollowDrag(g, e, allowTurn) {
@@ -1181,20 +1388,55 @@ export class Reader {
     const speed = Math.abs(dx) / dt;
     const spread = this.isSpread();
     const threshold = g.pointerType === 'touch'
-      ? Math.min(86, Math.max(42, window.innerWidth * 0.075))
-      : Math.max(70, (spread ? 300 : 500) * 0.22);
-    const shouldTurn = allowTurn && (Math.abs(dx) >= threshold || (speed > 0.55 && Math.abs(dx) > 22));
+      ? Math.min(82, Math.max(38, window.innerWidth * 0.07))
+      : Math.max(68, (spread ? 300 : 500) * 0.2);
+    const shouldTurn = allowTurn && (Math.abs(dx) >= threshold || (speed > 0.45 && Math.abs(dx) > 18));
     const dir = Math.abs(dx) > 6 ? (dx < 0 ? 1 : -1) : g.direction;
-    this._suppressStageClickUntil = performance.now() + 380;
+    this._suppressStageClickUntil = performance.now() + 360;
+
+    // 仿真跟手卷页松手：翻过则从当前折痕无缝滑完剩余角度，取消则柔和回弹到平铺
+    if (g.curl) {
+      const curl = g.curl;
+      g.curl = null;
+      if (this.type === 'reflowable') $('chapterViewport')?.classList.remove('dragging');
+      else (this.type === 'pdf' ? $('pdfPages') : $('comicPages'))?.classList.remove('dragging', 'pinching');
+      this._drag = null;
+      if (shouldTurn && dir === curl.dir && this.canTurn(dir)) {
+        this.turnPage(dir, { activeCurl: curl, speed });
+      } else {
+        this._cancelInteractiveCurl(curl);
+      }
+      return;
+    }
+
+    // 整页左右覆盖滑动松手：无缝滑完或柔和弹回原位
+    if (g.slide) {
+      const slide = g.slide;
+      g.slide = null;
+      if (this.type === 'reflowable') $('chapterViewport')?.classList.remove('dragging');
+      else (this.type === 'pdf' ? $('pdfPages') : $('comicPages'))?.classList.remove('dragging', 'pinching');
+      this._drag = null;
+      if (shouldTurn && dir === slide.dir && this.canTurn(dir)) {
+        this.turnPage(dir, { activeSlide: slide, speed });
+      } else {
+        this._cancelInteractiveSlide(slide);
+      }
+      return;
+    }
+
+    const dragOffset = Number(g.lastOffset) || 0;
     if (this.type === 'reflowable') {
       const vp = $('chapterViewport');
-      const content = $('chapterContent');
       vp.classList.remove('dragging');
-      content.style.transform = '';
+      vp.style.transform = '';
       this._drag = null;
       if (shouldTurn) {
-        if (this.canTurn(dir)) this.turnPage(dir);
-        else { this.updatePagination(); this.edgeFeedback(dir); }
+        if (this.canTurn(dir)) {
+          this.turnPage(dir, { dragOffset });
+        } else {
+          this.updatePagination();
+          this.edgeFeedback(dir);
+        }
       } else {
         this.updatePagination();
       }
@@ -1204,7 +1446,7 @@ export class Reader {
       pair.style.transform = '';
       this._drag = null;
       if (shouldTurn) {
-        if (this.canTurn(dir)) this.turnPage(dir);
+        if (this.canTurn(dir)) this.turnPage(dir, { dragOffset });
         else this.edgeFeedback(dir);
       }
     }
@@ -1213,9 +1455,20 @@ export class Reader {
     const g = this._drag;
     this._drag = null;
     if (!g) return;
+    if (g.curl) {
+      this._teardownInteractiveCurl(g.curl);
+      g.curl = null;
+    }
+    if (g.slide) {
+      this._teardownInteractiveSlide(g.slide);
+      g.slide = null;
+    }
     if (g.dragging) {
       const vp = $('chapterViewport');
-      vp?.classList.remove('dragging');
+      if (vp) {
+        vp.classList.remove('dragging');
+        vp.style.transform = '';
+      }
       if (vp && this.type === 'reflowable') $('chapterContent').style.transform = '';
       ['pdfPages', 'comicPages'].forEach(id => { const el = $(id); if (el) { el.classList.remove('dragging', 'pinching'); el.style.transform = ''; } });
       if (this.type === 'reflowable') this.updatePagination();
@@ -1584,7 +1837,7 @@ export class Reader {
       this.adjustFontSize(e.deltaY < 0 ? 1 : -1);
       return;
     }
-    if (this.type === 'reflowable' && this.settings.viewMode !== 'paginated') return;
+    if (!this.isPagedTurn()) return;
     const target = e.currentTarget;
     const canScroll = target.scrollHeight > target.clientHeight + 4;
     const atBottom = target.scrollTop >= target.scrollHeight - target.clientHeight - 2;
@@ -1592,7 +1845,7 @@ export class Reader {
     if (canScroll && ((e.deltaY > 0 && !atBottom) || (e.deltaY < 0 && !atTop))) return;
     if (Math.abs(e.deltaY) < 2) return;
     e.preventDefault();
-    // 动画进行中直接忽略，避免一次滑动连翻多页
+    // 动画进行中直接忽略滚轮连发，避免触控板惯性一次滑翻多页
     if (this._turning) return;
     // 累积式判定：触控板小幅连续滑动攒够一页才翻，鼠标一格即一页
     this._wheelAcc = (this._wheelAcc || 0) + e.deltaY;
@@ -1604,13 +1857,16 @@ export class Reader {
     this.turnPage(dir);
   }
 
-  // ---------- 翻页动效 ----------
+  // ---------- 翻页动效（60fps GPU 复合层引擎：仿真卷页 / 左右滑动 / 淡入 / 无动画） ----------
   get pageEffect() {
     const v = this.settings.pageEffect || 'flip';
     return ['flip', 'fade', 'slide', 'none'].includes(v) ? v : 'flip';
   }
   isPagedTurn() {
-    return this.type !== 'reflowable' || this.settings.viewMode === 'paginated';
+    if (this.type === 'reflowable') return this.settings.viewMode === 'paginated';
+    if (this.type === 'pdf') return this._pdfFlow() !== 'continuous';
+    if (this.type === 'comic') return this._comicFlow() !== 'continuous';
+    return true;
   }
   currentPageLabel() {
     if (this.type === 'reflowable' && this.settings.viewMode === 'paginated')
@@ -1655,22 +1911,40 @@ export class Reader {
       this._flashTimer = setTimeout(() => el.classList.remove('show'), 1100);
     }
   }
-  turnPage(delta) {
-    if (this._turning) return;
-    // 滚动模式没有"页"的概念，直接平滑滚动，不播放翻页动画
+  turnPage(delta, opts = {}) {
+    // 连续快速点击翻页：立即结束上一帧残余过渡，避免“吞点击”卡手
+    if (this._turning) {
+      if (this.type === 'pdf' && this.pdfRendering) {
+        this._queuedTurnDelta = delta;
+        return;
+      }
+      this._cancelActiveTurnAnim?.();
+    }
+    // 上下滑动（连续滚动）模式直接平滑滚动
     if (!this.isPagedTurn()) { this._commitTurn(delta); return; }
     if (!this.canTurn(delta)) { this.edgeFeedback(delta); return; }
+    if (opts.activeCurl) {
+      void this._completeInteractiveCurl(delta, opts.activeCurl, opts.speed || 0);
+      return;
+    }
+    if (opts.activeSlide) {
+      void this._completeInteractiveSlide(delta, opts.activeSlide, opts.speed || 0);
+      return;
+    }
     const effect = this.pageEffect;
-    if (effect === 'slide') { this._commitTurn(delta); this.showPageFlash(); return; }
     if (effect === 'none') {
       const vp = $('chapterViewport');
-      vp.classList.add('no-page-transition');
+      vp?.classList.add('no-page-transition');
       this._commitTurn(delta);
-      requestAnimationFrame(() => requestAnimationFrame(() => vp.classList.remove('no-page-transition')));
+      if (vp) requestAnimationFrame(() => requestAnimationFrame(() => vp.classList.remove('no-page-transition')));
       this.showPageFlash();
       return;
     }
-    this._animateTurn(delta, effect);
+    if (effect === 'slide') {
+      void this._slideTurn(delta, opts.dragOffset || 0);
+      return;
+    }
+    void this._animateTurn(delta, effect);
   }
   // 真正改变页状态；返回异步章节/PDF 加载 Promise（可能为 null）
   _commitTurn(delta) {
@@ -1693,339 +1967,131 @@ export class Reader {
     }
     await this._fadeTurn(delta);
   }
-  // 淡入淡出：也作为“仿真翻书”在章节边界等场景下的兜底
+  _runTurnRaf(from, to, duration, easeFn, onFrame) {
+    return new Promise((resolve) => {
+      const start = performance.now();
+      let rafId = 0;
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (rafId) cancelAnimationFrame(rafId);
+        if (this._activeRafAbort === finish) this._activeRafAbort = null;
+        resolve();
+      };
+      this._activeRafAbort = finish;
+      const tick = (now) => {
+        if (done) return;
+        const t = Math.min(1, Math.max(0, (now - start) / Math.max(16, duration)));
+        const v = from + (to - from) * easeFn(t);
+        onFrame(v, t);
+        if (t < 1) rafId = requestAnimationFrame(tick);
+        else finish();
+      };
+      rafId = requestAnimationFrame(tick);
+    });
+  }
+  _cancelActiveTurnAnim() {
+    if (this._activeRafAbort) {
+      const fn = this._activeRafAbort;
+      this._activeRafAbort = null;
+      fn();
+    }
+    if (this._activeTurnCleanup) {
+      const clean = this._activeTurnCleanup;
+      this._activeTurnCleanup = null;
+      clean();
+    }
+    this._turning = false;
+  }
+  // 淡入淡出：轻快过渡
   async _fadeTurn(delta) {
     const layer = $('pageTurnLayer');
     const fade = $('ptFade');
     if (!layer || !fade) { this._commitTurn(delta); this.showPageFlash(); return; }
     this._turning = true;
-    const half = 170;
+    const half = 120;
     layer.hidden = false;
     layer.className = 'page-turn-layer fade-mode';
     layer.style.setProperty('--pt-duration', `${half}ms`);
+    const cleanup = () => {
+      layer.hidden = true;
+      layer.className = 'page-turn-layer';
+      layer.style.removeProperty('--pt-duration');
+    };
+    this._activeTurnCleanup = cleanup;
     try {
       void layer.offsetWidth;
       layer.classList.add('fading');
       await new Promise(r => setTimeout(r, half));
       await Promise.race([
         Promise.resolve(this._commitTurn(delta)).catch(() => null),
-        new Promise(r => setTimeout(r, 220))
+        new Promise(r => setTimeout(r, 140))
       ]);
       layer.classList.add('reveal');
-      await new Promise(r => setTimeout(r, half + 20));
+      await new Promise(r => setTimeout(r, half + 10));
     } finally {
-      layer.hidden = true;
-      layer.className = 'page-turn-layer';
-      layer.style.removeProperty('--pt-duration');
+      if (this._activeTurnCleanup === cleanup) this._activeTurnCleanup = null;
+      cleanup();
       this._turning = false;
       this.showPageFlash();
+      this._drainQueuedTurn();
+    }
+  }
+  _drainQueuedTurn() {
+    if (this._queuedTurnDelta) {
+      const d = this._queuedTurnDelta;
+      this._queuedTurnDelta = 0;
+      requestAnimationFrame(() => this.turnPage(d));
     }
   }
 
-  // ---------- 仿真翻书（以真实页面内容做 3D 纸页翻转） ----------
-  _flipTurn(delta) {
-    if (this._turning) return Promise.resolve(true);
-    const layer = $('pageTurnLayer');
-    if (!layer) return Promise.resolve(false);
-    if (this.type === 'reflowable') return this._flipReflowable(delta, layer);
-    if (this.type === 'pdf' || this.type === 'comic') return this._flipMedia(delta, layer);
-    return Promise.resolve(false);
-  }
-  _flipStart(layer) {
-    layer.hidden = false;
-    layer.className = 'page-turn-layer flip-mode';
-    const flip = document.createElement('div');
-    flip.className = 'pt-flip';
-    layer.appendChild(flip);
-    return flip;
-  }
-  _flipEnd(layer, flip, vpEl) {
-    try { flip?.remove(); } catch { /* 忽略 */ }
-    if (layer) { layer.hidden = true; layer.className = 'page-turn-layer'; }
-    if (vpEl) vpEl.classList.remove('no-page-transition');
-  }
-  _styleFlipPage(el, left, top, width, height) {
-    el.style.left = `${left}px`;
-    el.style.top = `${top}px`;
-    el.style.width = `${width}px`;
-    el.style.height = `${height}px`;
-    return el;
-  }
-  _addFlipSide(leaf, cls, page, gloss) {
-    const side = document.createElement('div');
-    side.className = `pt-side ${cls}`;
-    if (page) side.appendChild(page);
-    const g = document.createElement('div');
-    g.className = 'pt-gloss';
-    side.appendChild(g);
-    leaf.appendChild(side);
-    gloss.push(g);
-    return side;
-  }
-  // 弯曲翻页：把纸页沿书脊方向切成若干竖向纸条并首尾铰接成一条链，
-  // 每张纸条正反两面分别承载前后页内容，翻起时逐段加角度形成真实的弯曲弧面。
-  _buildCurvedLeaf(leaf, { frontPage, width, height, pivot }) {
-    const srcCanvas = frontPage?.querySelector('canvas') || null;
-    const isMedia = !!srcCanvas || !!frontPage?.querySelector('img');
-    const total = frontPage ? frontPage.querySelectorAll('*').length : 0;
-    const count = isMedia ? 5 : total > 900 ? 6 : 8;
-    const stripW = width / count;
-    const segs = [], frontShades = [], backShades = [];
-    let parent = leaf;
-    for (let i = 0; i < count; i++) {
-      const seg = document.createElement('div');
-      seg.className = 'pt-seg';
-      if (pivot === 'right') {
-        const xiLeft = width - (i + 1) * stripW;
-        seg.style.cssText = `position:absolute;right:${i === 0 ? 0 : '100%'};top:0;width:${stripW}px;height:${height}px;transform-origin:right center;transform-style:preserve-3d;`;
-        const face = this._makeCurvedFace(frontPage, 'front', -xiLeft, srcCanvas, width, height);
-        seg.appendChild(face.el);
-        parent.appendChild(seg);
-        segs.push(seg);
-        frontShades.push(face.shade);
-        backShades.push(null);
-        parent = seg;
-      } else {
-        const xiLeft = i * stripW;
-        seg.style.cssText = `position:absolute;left:${i === 0 ? 0 : '100%'};top:0;width:${stripW}px;height:${height}px;transform-origin:left center;transform-style:preserve-3d;`;
-        const face = this._makeCurvedFace(frontPage, 'front', -xiLeft, srcCanvas, width, height);
-        seg.appendChild(face.el);
-        parent.appendChild(seg);
-        segs.push(seg);
-        frontShades.push(face.shade);
-        backShades.push(null);
-        parent = seg;
-      }
-    }
-    return { leaf, segs, frontShades, backShades, count, stripW, width, height, pivot };
-  }
-  _makeCurvedFace(page, kind, innerLeft, srcCanvas, width, height) {
-    const face = document.createElement('div');
-    face.className = `pt-seg-face pt-seg-${kind}`;
-    const inner = document.createElement('div');
-    inner.className = 'pt-seg-inner';
-    inner.style.cssText = `position:absolute;left:${innerLeft.toFixed(3)}px;top:0;width:${width}px;height:${height}px;`;
-    const clone = page.cloneNode(true);
-    if (srcCanvas) {
-      const c2 = clone.querySelector('canvas');
-      if (c2) {
-        c2.width = srcCanvas.width;
-        c2.height = srcCanvas.height;
-        try { c2.getContext('2d').drawImage(srcCanvas, 0, 0); } catch { /* 忽略 */ }
-      }
-    }
-    inner.appendChild(clone);
-    const shade = document.createElement('span');
-    shade.className = 'pt-seg-shade';
-    face.appendChild(inner);
-    face.appendChild(shade);
-    return { el: face, shade };
-  }
-  // 翻页完成或中途拿到“背面页”后，把背面内容按 180° 贴合到同一条纸条链的背面
-  _attachCurvedBack(curved, backPage) {
-    if (!curved || !backPage) return;
-    const { segs, width, height, count, stripW, pivot, backShades } = curved;
-    const srcCanvas = backPage.querySelector('canvas');
-    const backLeft = parseFloat(backPage.style.left) || 0;
-    for (let i = 0; i < count; i++) {
-      const xiLeft = pivot === 'right' ? width - (i + 1) * stripW : i * stripW;
-      const xiRight = xiLeft + stripW;
-      const A = pivot === 'right' ? 2 * width - xiRight : width - xiRight;
-      const W0 = pivot === 'right' ? width + backLeft : backLeft;
-      const wrapLeft = W0 - A - backLeft;
-      const face = this._makeCurvedFace(backPage, 'back', wrapLeft, srcCanvas, width, height);
-      segs[i].appendChild(face.el);
-      backShades[i] = face.shade;
-    }
-  }
-  async _playFlip({ flip, leaf, angleTo, cast, glosses, ghost = null, duration = 460, fadeOut = true, curls = [] }) {
-    const [frontGloss, backGloss] = glosses;
-    const piece = (t, pts) => {
-      for (let i = 1; i < pts.length; i++) {
-        if (t <= pts[i][0]) {
-          const [t0, v0] = pts[i - 1], [t1, v1] = pts[i];
-          return v0 + (v1 - v0) * ((t - t0) / ((t1 - t0) || 1));
+  // ---------- 快照工具：单次轻量克隆 + 超长网文章节尾部节点自动裁剪 ----------
+  _cloneChapterUpToRight(content, maxRightPx) {
+    const pruneChildren = (host) => {
+      const kids = host.children;
+      const n = kids.length;
+      if (n <= 48) return null;
+      let lo = 0, hi = n - 1, cut = n;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const r = kids[mid].getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) {
+          lo = mid + 1;
+          continue;
+        }
+        if (r.left > maxRightPx) {
+          cut = mid;
+          hi = mid - 1;
+        } else {
+          lo = mid + 1;
         }
       }
-      return pts[pts.length - 1][1];
+      const limit = Math.min(n, cut + 5);
+      if (limit >= n - 6) return null;
+      const copy = host.cloneNode(false);
+      for (let i = 0; i < limit; i++) copy.appendChild(kids[i].cloneNode(true));
+      return copy;
     };
-    const start = performance.now();
-    const sign = angleTo < 0 ? -1 : 1;
-    const absAngle = Math.abs(angleTo);
-    const curlAmp = Math.min(60, Math.max(24, absAngle * 0.34));
-    await new Promise((resolve) => {
-      const tick = (now) => {
-        const t = Math.min(1, Math.max(0, (now - start) / duration));
-        const e = FLIP_EASE(t);
-        leaf.style.transform = `rotateY(${(angleTo * e).toFixed(2)}deg)`;
-        if (curls.length) {
-          const env = Math.sin(Math.PI * Math.pow(t, 0.92));
-          const curl = -sign * curlAmp * env;
-          for (const curved of curls) {
-            const { segs, frontShades, backShades, count } = curved;
-            let prev = 0;
-            for (let i = 0; i < count; i++) {
-              const u1 = (i + 1) / count;
-              const phi = Math.pow(u1, 1.6);
-              const delta = curl * (phi - prev);
-              prev = phi;
-              segs[i].style.transform = `rotateY(${delta.toFixed(2)}deg)`;
-              const u0 = i / count;
-              const dF = Math.max(0, 0.035 * env + 0.12 * env * u1);
-              const dB = Math.max(0, 0.16 * env - 0.07 * env * u1);
-              if (frontShades[i]) {
-                frontShades[i].style.opacity = '1';
-                frontShades[i].style.background = `linear-gradient(90deg, rgba(0,0,0,${(0.035 * env + 0.12 * env * u0).toFixed(3)}), rgba(0,0,0,${dF.toFixed(3)}))`;
-              }
-              if (backShades[i]) {
-                backShades[i].style.opacity = '1';
-                backShades[i].style.background = `linear-gradient(90deg, rgba(0,0,0,${dB.toFixed(3)}), rgba(0,0,0,${Math.max(0, 0.16 * env - 0.07 * env * u0).toFixed(3)}))`;
-              }
+    const direct = pruneChildren(content);
+    if (direct) return direct;
+    // 兼容单层 <section>/<div class="chapter"> 包裹全章几百个 <p> 的 EPUB 结构
+    if (content.children.length <= 3) {
+      for (let i = 0; i < content.children.length; i++) {
+        const child = content.children[i];
+        if (child.children.length > 48) {
+          const prunedChild = pruneChildren(child);
+          if (prunedChild) {
+            const outer = content.cloneNode(false);
+            for (let j = 0; j < content.children.length; j++) {
+              outer.appendChild(j === i ? prunedChild : content.children[j].cloneNode(true));
             }
+            return outer;
           }
         }
-        if (frontGloss) frontGloss.style.opacity = piece(t, [[0, 0], [.4, .9], [.52, .3], [1, 0]]).toFixed(3);
-        if (backGloss) backGloss.style.opacity = piece(t, [[0, 0], [.48, 0], [.55, .8], [1, 0]]).toFixed(3);
-        if (cast) cast.style.opacity = piece(t, [[0, 0], [.32, .9], [.62, .5], [1, 0]]).toFixed(3);
-        if (t < 1) requestAnimationFrame(tick);
-        else {
-          leaf.style.transform = `rotateY(${angleTo}deg)`;
-          for (const curved of curls) for (const seg of curved.segs) seg.style.transform = 'rotateY(0deg)';
-          resolve();
-        }
-      };
-      requestAnimationFrame(tick);
-    });
-    // 落页后先撤掉旧页遮罩，再极短淡出，掩盖落页时的亚像素偏差（避免新旧页叠影）
-    if (ghost) ghost.remove();
-    if (fadeOut && flip?.isConnected) {
-      await flip.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 70, easing: 'linear', fill: 'forwards' })
-        .finished.catch(() => null);
+      }
     }
-  }
-  async _flipReflowable(delta, layer) {
-    if (this.settings.viewMode !== 'paginated') return false;
-    const clip = $('pageClip');
-    const content = $('chapterContent');
-    const vpEl = $('chapterViewport');
-    if (!clip || !content || !vpEl || !content.children.length) return false;
-    const spread = this.isSpread();
-    const next = this.paginatedPage + delta;
-    // 章节边界（需要等新章节加载）交给淡入淡出
-    if (next < 0 || next >= this.paginatedTotal) return false;
-    const css = getComputedStyle(document.documentElement);
-    const W = parseFloat(css.getPropertyValue('--page-width')) || 0;
-    const G = parseFloat(css.getPropertyValue('--page-gap')) || 0;
-    if (W < 40) return false;
-    const baseCol = spread ? this.paginatedPage * 2 : this.paginatedPage;
-    const Lw = W + G / 2;
-    const sign = delta > 0 ? -1 : 1;
-    const castW = Math.min(140, Math.max(80, Math.round(W * 0.18)));
-    // 必须先显示动画层再量坐标：hidden 状态下 getBoundingClientRect 全是 0
-    const flip = this._flipStart(layer);
-    const layerRect = layer.getBoundingClientRect();
-    const clipRect = clip.getBoundingClientRect();
-    const H = clipRect.height;
-    if (H < 40) { this._flipEnd(layer, flip, null); return false; }
-    // 拍一列作为一页：克隆当前章节 DOM，按列宽/列距平移到目标列
-    const makeFace = (col) => {
-      const page = document.createElement('div');
-      page.className = 'pt-page';
-      const inner = document.createElement('div');
-      inner.className = 'pt-content chapter-viewport paginated';
-      const clone = content.cloneNode(true);
-      clone.removeAttribute('id');
-      clone.removeAttribute('style');
-      clone.style.transition = 'none';
-      clone.style.transform = `translateX(-${(col * (W + G)).toFixed(2)}px)`;
-      inner.appendChild(clone);
-      page.appendChild(inner);
-      return page;
-    };
-
-    const viewport = document.createElement('div');
-    viewport.className = 'pt-viewport';
-    viewport.style.cssText = `left:${clipRect.left - layerRect.left}px;top:${clipRect.top - layerRect.top}px;width:${clipRect.width}px;height:${H}px;`;
-    flip.appendChild(viewport);
-    const glosses = [];
-    const curls = [];
-    let leaf, cast, ghost = null;
-    const makeLeaf = (left, width, pivot, frontFace, frontRect, backFace, backRect) => {
-      const lf = document.createElement('div');
-      lf.className = 'pt-leaf';
-      lf.style.cssText = `left:${left}px;top:0;width:${width}px;height:${H}px;transform-origin:${pivot} center;`;
-      this._styleFlipPage(frontFace, frontRect.left, frontRect.top, frontRect.width, frontRect.height);
-      if (backFace) this._styleFlipPage(backFace, backRect.left, backRect.top, backRect.width, backRect.height);
-      const curved = this._buildCurvedLeaf(lf, { frontPage: frontFace, width, height: H, pivot });
-      if (backFace) this._attachCurvedBack(curved, backFace);
-      curls.push(curved);
-      return lf;
-    };
-
-    if (!spread) {
-      // 单页：整页绕外侧边翻走，露出下面的新页
-      const pivot = delta > 0 ? 'left' : 'right';
-      const frontFace = makeFace(baseCol);
-      leaf = makeLeaf(0, W, pivot, frontFace, { left: 0, top: 0, width: W, height: H });
-      viewport.appendChild(leaf);
-      flip.classList.add(`pivot-${pivot}`);
-      cast = document.createElement('div');
-      cast.className = `pt-cast ${pivot === 'left' ? 'cast-from-left' : 'cast-from-right'}`;
-      cast.style.cssText = `left:${pivot === 'left' ? 0 : Math.max(0, W - castW)}px;top:0;width:${castW}px;height:${H}px;`;
-      viewport.insertBefore(cast, leaf);
-    } else if (delta > 0) {
-      // 双页向前：右页绕书脊翻到左侧，其背面是新左页
-      ghost = makeFace(baseCol);
-      ghost.classList.add('pt-overlay');
-      this._styleFlipPage(ghost, 0, 0, W, H);
-      viewport.appendChild(ghost);
-      const frontFace = makeFace(baseCol + 1);
-      const backFace = makeFace(baseCol + 2);
-      leaf = makeLeaf(Lw, Lw, 'left', frontFace, { left: G / 2, top: 0, width: W, height: H }, backFace, { left: 0, top: 0, width: W, height: H });
-      viewport.appendChild(leaf);
-      flip.classList.add('pivot-left');
-      cast = document.createElement('div');
-      cast.className = 'pt-cast cast-from-left';
-      cast.style.cssText = `left:${Lw}px;top:0;width:${castW}px;height:${H}px;`;
-      viewport.insertBefore(cast, ghost);
-    } else {
-      // 双页向后：左页绕书脊翻到右侧，其背面是新右页
-      ghost = makeFace(baseCol + 1);
-      ghost.classList.add('pt-overlay');
-      this._styleFlipPage(ghost, W + G, 0, W, H);
-      viewport.appendChild(ghost);
-      const frontFace = makeFace(baseCol);
-      const backFace = makeFace(baseCol - 1);
-      leaf = makeLeaf(0, Lw, 'right', frontFace, { left: 0, top: 0, width: W, height: H }, backFace, { left: G / 2, top: 0, width: W, height: H });
-      viewport.appendChild(leaf);
-      flip.classList.add('pivot-right');
-      cast = document.createElement('div');
-      cast.className = 'pt-cast cast-from-right';
-      cast.style.cssText = `left:${Math.max(0, Lw - castW)}px;top:0;width:${castW}px;height:${H}px;`;
-      viewport.insertBefore(cast, ghost);
-    }
-
-    // 先把旧页画面摆好，再切换底层，保证首帧就是旧的整版页
-    void viewport.offsetWidth;
-    this._turning = true;
-    vpEl.classList.add('no-page-transition');
-    let committed = false;
-    try {
-      this._commitTurn(delta);
-      committed = true;
-      // 单页：整页翻到 90° 即侧立消失，不留后半段空等；双页翻满 180° 落到对侧
-      await this._playFlip({
-        flip, leaf, angleTo: sign * (spread ? 180 : 90), cast, glosses, ghost, curls,
-        duration: spread ? 460 : 380, fadeOut: spread
-      });
-    } catch (err) {
-      console.warn('翻页动画异常', err);
-    } finally {
-      this._flipEnd(layer, flip, vpEl);
-      this._turning = false;
-      if (committed) this.showPageFlash();
-    }
-    return committed;
+    return content.cloneNode(true);
   }
   _snapshotMediaPage(el, type) {
     if (!el) return null;
@@ -2045,134 +2111,526 @@ export class Reader {
     }
     return null;
   }
-  async _flipMedia(delta, layer) {
-    const type = this.type;
-    if (type === 'pdf' && !this.pdfDoc) return false;
-    if (type === 'comic' && !this.book?.pages?.length) return false;
-    const total = this.getTotalPages();
-    const target = this.pageStep(delta);
-    if (target === this.page) return false;
-    const spread = this.isSpread();
-    const coverSingle = !!this.settings.coverSingle;
-    const curSecond = spread && !(coverSingle && this.page === 1) && this.page + 1 <= total;
-    const tgtSecond = spread && !(coverSingle && target === 1) && target + 1 <= total;
-    // 封面/末页这类单页与双页之间的切换，用淡入淡出更自然
-    if (spread && curSecond !== tgtSecond) return false;
-    const elA = type === 'pdf' ? $('pdfCanvas') : $('comicImage');
-    const elB = type === 'pdf' ? $('pdfCanvas2') : $('comicImage2');
-    // 先显示动画层再量坐标（hidden 元素没有布局位置）
-    const flip = this._flipStart(layer);
-    const bail = () => { this._flipEnd(layer, flip, null); return false; };
+  // 捕获整张物理书页视口（含上下左右页边距、书页底色、页眉页脚与版心内容），消除只有中间小框在动的割裂感
+  _captureCurrentTurnSnapshot(layer) {
     const layerRect = layer.getBoundingClientRect();
-    const rectOf = (el) => {
-      if (!el || el.hidden) return null;
-      const r = el.getBoundingClientRect();
-      if (r.width < 24 || r.height < 24) return null;
-      return { left: r.left - layerRect.left, top: r.top - layerRect.top, width: r.width, height: r.height };
-    };
-    const rA = rectOf(elA);
-    const rB = curSecond ? rectOf(elB) : null;
-    if (!rA || (curSecond && !rB)) return bail();
-    if (curSecond && rB.left < rA.left) return bail(); // 从右向左排版暂用淡入淡出
-    // 旧页快照必须在切换之前拍下（PDF 会重绘画布）
-    const oldA = this._snapshotMediaPage(elA, type);
-    const oldB = curSecond ? this._snapshotMediaPage(elB, type) : null;
-    if (!oldA || (curSecond && !oldB)) return bail();
+    if (this.type === 'reflowable') {
+      if (this.settings.viewMode !== 'paginated') return null;
+      const vpEl = $('chapterViewport');
+      const clip = $('pageClip');
+      const content = $('chapterContent');
+      if (!vpEl || !clip || !content || !content.children.length) return null;
+      const vpRect = vpEl.getBoundingClientRect();
+      const clipRect = clip.getBoundingClientRect();
+      const fullW = vpRect.width;
+      const fullH = vpRect.height;
+      if (fullW < 40 || fullH < 40 || clipRect.width < 30 || clipRect.height < 30) return null;
+      const css = getComputedStyle(document.documentElement);
+      const W = parseFloat(css.getPropertyValue('--page-width')) || clipRect.width;
+      const G = parseFloat(css.getPropertyValue('--page-gap')) || 0;
+      const spread = this.isSpread();
+      const baseCol = spread ? this.paginatedPage * 2 : this.paginatedPage;
 
-    let vL = rA.left, vT = rA.top, vR = rA.left + rA.width, vB = rA.top + rA.height;
-    if (rB) {
-      vL = Math.min(vL, rB.left);
-      vT = Math.min(vT, rB.top);
-      vR = Math.max(vR, rB.left + rB.width);
-      vB = Math.max(vB, rB.top + rB.height);
+      const page = document.createElement('div');
+      page.className = 'pt-page';
+      page.style.cssText = `width:${fullW}px;height:${fullH}px;`;
+
+      // 把当前页顶部的章节页眉与底部的页码页脚一并印到整页纸面上，随纸张一起翻走
+      const headEl = $('pageRunningHead');
+      if (headEl && headEl.textContent) {
+        const hr = headEl.getBoundingClientRect();
+        const hc = headEl.cloneNode(true);
+        hc.removeAttribute('id');
+        hc.style.cssText = `display:block;position:absolute;left:${hr.left - vpRect.left}px;top:${hr.top - vpRect.top}px;width:${hr.width}px;font-size:11px;line-height:1.2;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;`;
+        page.appendChild(hc);
+      }
+      const footEl = $('pageRunningFoot');
+      if (footEl) {
+        const fr = footEl.getBoundingClientRect();
+        const fc = footEl.cloneNode(true);
+        fc.removeAttribute('id');
+        fc.querySelectorAll('[id]').forEach(n => n.removeAttribute('id'));
+        fc.style.cssText = `display:flex;align-items:center;justify-content:space-between;gap:12px;position:absolute;left:${fr.left - vpRect.left}px;top:${fr.top - vpRect.top}px;width:${fr.width}px;font-size:11px;line-height:1.2;color:var(--faint);font-variant-numeric:tabular-nums;`;
+        page.appendChild(fc);
+      }
+
+      const clipBox = document.createElement('div');
+      clipBox.style.cssText = `position:absolute;left:${clipRect.left - vpRect.left}px;top:${clipRect.top - vpRect.top}px;width:${clipRect.width}px;height:${clipRect.height}px;overflow:hidden;`;
+      const inner = document.createElement('div');
+      inner.className = 'pt-content chapter-viewport paginated';
+      const clone = this._cloneChapterUpToRight(content, clipRect.right + W + 48);
+      clone.removeAttribute('id');
+      clone.removeAttribute('style');
+      clone.style.transition = 'none';
+      const maxCols = Math.max(1, Math.min(this.columnCount || 1, baseCol + (spread ? 3 : 2)));
+      clone.style.setProperty('--column-count', String(maxCols));
+      clone.style.setProperty('--columns-width', `${maxCols * W + Math.max(0, maxCols - 1) * G}px`);
+      clone.style.transform = `translate3d(-${(baseCol * (W + G)).toFixed(2)}px, 0, 0)`;
+      inner.appendChild(clone);
+      clipBox.appendChild(inner);
+      page.appendChild(clipBox);
+
+      if (spread) {
+        const spine = document.createElement('div');
+        spine.className = 'pt-spread-spine';
+        const spineX = (clipRect.left - vpRect.left) + W + G / 2;
+        spine.style.cssText = `left:${spineX}px;width:${G + 28}px;`;
+        page.appendChild(spine);
+      }
+      return {
+        left: vpRect.left - layerRect.left,
+        top: vpRect.top - layerRect.top,
+        width: fullW,
+        height: fullH,
+        screenMidY: vpRect.top + fullH / 2,
+        pageEl: page
+      };
     }
-    const vpLeft = vL, vpTop = vT, vpW = vR - vL, vpH = vB - vT;
-    const slotA = { left: rA.left - vL, top: rA.top - vT, width: rA.width, height: rA.height };
-    const slotB = rB ? { left: rB.left - vL, top: rB.top - vT, width: rB.width, height: rB.height } : null;
-    const castW = Math.min(150, Math.round(Math.min(rA.width, vpW) * 0.18));
-    const sign = delta > 0 ? -1 : 1;
+    if (this.type === 'pdf' || this.type === 'comic') {
+      const type = this.type;
+      if (type === 'pdf' && !this.pdfDoc) return null;
+      if (type === 'comic' && !this.book?.pages?.length) return null;
+      const hostEl = type === 'pdf' ? $('pdfScroll') : $('comicStage');
+      const elA = type === 'pdf' ? $('pdfCanvas') : $('comicImage');
+      const elB = type === 'pdf' ? $('pdfCanvas2') : $('comicImage2');
+      if (!hostEl) return null;
+      const hostRect = hostEl.getBoundingClientRect();
+      if (hostRect.width < 40 || hostRect.height < 40) return null;
+      const vL = hostRect.left - layerRect.left;
+      const vT = hostRect.top - layerRect.top;
+      const vpW = hostRect.width;
+      const vpH = hostRect.height;
+      const rectOf = (el) => {
+        if (!el || el.hidden) return null;
+        const r = el.getBoundingClientRect();
+        if (r.width < 24 || r.height < 24) return null;
+        return { left: r.left - layerRect.left, top: r.top - layerRect.top, width: r.width, height: r.height };
+      };
+      const rA = rectOf(elA);
+      if (!rA) return null;
+      const hasSecond = this.isSpread() && elB && !elB.hidden;
+      const rB = hasSecond ? rectOf(elB) : null;
+      const oldA = this._snapshotMediaPage(elA, type);
+      const oldB = rB ? this._snapshotMediaPage(elB, type) : null;
+      if (!oldA) return null;
 
-    const viewport = document.createElement('div');
-    viewport.className = 'pt-viewport';
-    viewport.style.cssText = `left:${vpLeft}px;top:${vpTop}px;width:${vpW}px;height:${vpH}px;`;
-    flip.appendChild(viewport);
-    const glosses = [];
-    const curls = [];
-    let ghost = null, leaf = null, cast = null;
-    const makeLeaf = (slot, pivot, frontPage, frontRect) => {
-      const lf = document.createElement('div');
-      lf.className = 'pt-leaf';
-      lf.style.cssText = `left:${slot.left}px;top:${slot.top}px;width:${slot.width}px;height:${slot.height}px;transform-origin:${pivot} center;`;
-      this._styleFlipPage(frontPage, frontRect.left, frontRect.top, frontRect.width, frontRect.height);
-      const curved = this._buildCurvedLeaf(lf, { frontPage, width: slot.width, height: slot.height, pivot });
-      curls.push(curved);
-      return lf;
-    };
-
-    if (!spread) {
-      const pivot = delta > 0 ? 'left' : 'right';
-      leaf = makeLeaf(slotA, pivot, oldA, { left: 0, top: 0, width: slotA.width, height: slotA.height });
-      viewport.appendChild(leaf);
-      flip.classList.add(`pivot-${pivot}`);
-      cast = document.createElement('div');
-      cast.className = `pt-cast ${pivot === 'left' ? 'cast-from-left' : 'cast-from-right'}`;
-      cast.style.cssText = `left:${pivot === 'left' ? 0 : Math.max(0, slotA.width - castW)}px;top:0;width:${castW}px;height:${vpH}px;`;
-    } else if (delta > 0) {
-      // 当前跨页右页翻到左侧
-      ghost = this._styleFlipPage(oldA, slotA.left, slotA.top, slotA.width, slotA.height);
-      ghost.classList.add('pt-overlay');
-      viewport.appendChild(ghost);
-      leaf = makeLeaf(slotB, 'left', oldB, { left: 0, top: 0, width: slotB.width, height: slotB.height });
-      viewport.appendChild(leaf);
-      flip.classList.add('pivot-left');
-      cast = document.createElement('div');
-      cast.className = 'pt-cast cast-from-left';
-      cast.style.cssText = `left:${slotB.left}px;top:0;width:${castW}px;height:${vpH}px;`;
-    } else {
-      // 当前跨页左页翻到右侧
-      ghost = this._styleFlipPage(oldB, slotB.left, slotB.top, slotB.width, slotB.height);
-      ghost.classList.add('pt-overlay');
-      viewport.appendChild(ghost);
-      leaf = makeLeaf(slotA, 'right', oldA, { left: 0, top: 0, width: slotA.width, height: slotA.height });
-      viewport.appendChild(leaf);
-      flip.classList.add('pivot-right');
-      cast = document.createElement('div');
-      cast.className = 'pt-cast cast-from-right';
-      const spine = slotA.left + slotA.width;
-      cast.style.cssText = `left:${Math.max(0, spine - castW)}px;top:0;width:${castW}px;height:${vpH}px;`;
+      const page = document.createElement('div');
+      page.className = 'pt-page';
+      page.style.cssText = `width:${vpW}px;height:${vpH}px;`;
+      const place = (node, r) => {
+        const slot = document.createElement('div');
+        slot.style.cssText = `position:absolute;left:${r.left - vL}px;top:${r.top - vT}px;width:${r.width}px;height:${r.height}px;overflow:hidden;box-shadow:var(--shadow-md);`;
+        node.style.cssText = `display:block;width:100%;height:100%;object-fit:contain;${type === 'pdf' ? 'background:#fff;' : ''}`;
+        slot.appendChild(node);
+        page.appendChild(slot);
+      };
+      place(oldA, rA);
+      if (rB && oldB) place(oldB, rB);
+      return {
+        left: vL,
+        top: vT,
+        width: vpW,
+        height: vpH,
+        screenMidY: hostRect.top + vpH / 2,
+        pageEl: page
+      };
     }
-    viewport.insertBefore(cast, ghost || leaf);
+    return null;
+  }
 
-    void viewport.offsetWidth;
+  // ---------- GPU 2D 仿真卷页（单快照 + 纯 translate3d/scaleX/opacity 合成，支持实时跟手） ----------
+  _mountCurlScene(layer, snap, dir) {
+    const { left, top, width: W, height: H, screenMidY, pageEl } = snap;
+    const stage = document.createElement('div');
+    stage.className = `pt-curl-stage ${dir > 0 ? 'dir-next' : 'dir-prev'}`;
+    stage.style.cssText = `left:${left}px;top:${top}px;width:${W}px;height:${H}px;`;
+
+    const oldClip = document.createElement('div');
+    oldClip.className = 'pt-curl-old-clip';
+    const oldInner = document.createElement('div');
+    oldInner.className = 'pt-curl-old-inner';
+    oldInner.appendChild(pageEl);
+    const frontShade = document.createElement('div');
+    frontShade.className = 'pt-curl-front-shade';
+    oldInner.appendChild(frontShade);
+    oldClip.appendChild(oldInner);
+
+    const underShadow = document.createElement('div');
+    underShadow.className = 'pt-curl-under-shadow';
+
+    const maxFlapW = Math.max(28, Math.ceil(W * 0.46));
+    const flapWrap = document.createElement('div');
+    flapWrap.className = 'pt-curl-flap-wrap';
+    flapWrap.style.width = `${maxFlapW}px`;
+    const flap = document.createElement('div');
+    flap.className = 'pt-curl-flap';
+    const cylinder = document.createElement('div');
+    cylinder.className = 'pt-curl-cylinder';
+    flap.appendChild(cylinder);
+    flapWrap.appendChild(flap);
+
+    stage.appendChild(oldClip);
+    stage.appendChild(underShadow);
+    stage.appendChild(flapWrap);
+    layer.appendChild(stage);
+
+    const scene = {
+      layer, stage, oldClip, oldInner, frontShade, underShadow, flapWrap,
+      width: W, height: H, maxFlapW, dir, screenMidY, progress: 0, tilt: 0
+    };
+    this._setCurlProgress(scene, 0.001, 0);
+    return scene;
+  }
+  _setCurlProgress(scene, rawP, tiltDeg = 0) {
+    const p = clamp(rawP, 0, 1);
+    scene.progress = p;
+    scene.tilt = tiltDeg;
+    const { width: W, maxFlapW, dir, oldClip, oldInner, frontShade, underShadow, flapWrap } = scene;
+    const foldX = dir > 0 ? W * (1 - p) : W * p;
+    const clipShift = dir > 0 ? (foldX - W) : foldX;
+    oldClip.style.transform = `translate3d(${clipShift.toFixed(2)}px, 0, 0)`;
+    oldInner.style.transform = `translate3d(${(-clipShift).toFixed(2)}px, 0, 0)`;
+
+    const env = Math.sin(Math.PI * Math.pow(p, 0.82));
+    const flapW = Math.max(1.5, W * env * 0.44);
+    const scaleX = clamp(flapW / maxFlapW, 0.008, 1);
+    flapWrap.style.transform = `translate3d(${(foldX - maxFlapW).toFixed(2)}px, 0, 0) rotate(${tiltDeg.toFixed(2)}deg) scaleX(${scaleX.toFixed(3)})`;
+    flapWrap.style.opacity = p <= 0.003 || p >= 0.997 ? '0' : Math.min(1, env * 4.2).toFixed(3);
+
+    underShadow.style.transform = `translate3d(${foldX.toFixed(2)}px, 0, 0) rotate(${(tiltDeg * 0.55).toFixed(2)}deg)`;
+    underShadow.style.opacity = (env * 0.92).toFixed(3);
+
+    const shadeX = dir > 0 ? (foldX - 64) : foldX;
+    frontShade.style.transform = `translate3d(${shadeX.toFixed(2)}px, 0, 0)`;
+    frontShade.style.opacity = (env * 0.85).toFixed(3);
+  }
+  // 单指横向拖拽时立即开启实时跟手卷页；文字书同章直接预览真实下一页，PDF 命中位图缓存时直接垫入下一页预览
+  _beginInteractiveCurl(dir) {
+    const layer = $('pageTurnLayer');
+    if (!layer) return null;
+    layer.hidden = false;
+    layer.className = 'page-turn-layer flip-mode';
+    const snap = this._captureCurrentTurnSnapshot(layer);
+    if (!snap) {
+      layer.hidden = true;
+      layer.className = 'page-turn-layer';
+      return null;
+    }
+    const scene = this._mountCurlScene(layer, snap, dir);
+    // 文字书同章内：把底层 #chapterContent 暂移到目标栏位并刷新底层页脚，手指掀起书页时直接看到真实下一页与新页码
+    this._attachPreviewUnderLayer(scene, dir);
+    return scene;
+  }
+  _attachPreviewUnderLayer(scene, dir) {
+    if (this.type === 'reflowable' && this.settings.viewMode === 'paginated') {
+      const next = this.paginatedPage + dir;
+      if (next >= 0 && next < this.paginatedTotal) {
+        const vpEl = $('chapterViewport');
+        const content = $('chapterContent');
+        const { gap, pageWidth, spread } = this.getPageMetrics();
+        const peekOffset = next * (pageWidth + gap) * (spread ? 2 : 1);
+        vpEl.classList.add('no-page-transition');
+        content.style.transform = `translate3d(-${peekOffset}px, 0, 0)`;
+        this._updateRunningChrome(next);
+        scene.peekedReflow = true;
+        scene.underParallaxEl = vpEl;
+      }
+    } else if (this.type === 'pdf' && !this.isSpread()) {
+      const targetPage = this.pageStep(dir);
+      const cached = this._getCachedPdfBitmap(targetPage);
+      if (cached) {
+        const under = document.createElement('div');
+        under.className = 'pt-curl-under';
+        under.style.cssText = 'display:flex;align-items:center;justify-content:center;padding:10px 6px;';
+        const cv = document.createElement('canvas');
+        cv.width = cached.width;
+        cv.height = cached.height;
+        cv.style.cssText = 'display:block;max-width:100%;max-height:100%;width:auto;height:auto;box-shadow:var(--shadow-md);background:#fff;';
+        cv.getContext('2d').drawImage(cached, 0, 0);
+        under.appendChild(cv);
+        scene.stage.insertBefore(under, scene.stage.firstChild);
+        scene.underParallaxEl = under;
+      }
+    } else if (this.type === 'comic' && !this.isSpread()) {
+      const targetPage = this.pageStep(dir);
+      const url = this.book?.pages?.[targetPage - 1]?.url;
+      if (url) {
+        const under = document.createElement('div');
+        under.className = 'pt-curl-under';
+        under.style.cssText = 'display:flex;align-items:center;justify-content:center;padding:8px;';
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = '';
+        img.style.cssText = 'display:block;max-width:100%;max-height:100%;object-fit:contain;box-shadow:var(--shadow-md);';
+        under.appendChild(img);
+        scene.stage.insertBefore(under, scene.stage.firstChild);
+        scene.underParallaxEl = under;
+      }
+    }
+  }
+  _teardownInteractiveCurl(scene) {
+    if (!scene) return;
+    try { scene.stage?.remove(); } catch { /* ignore */ }
+    if (scene.layer) {
+      scene.layer.hidden = true;
+      scene.layer.className = 'page-turn-layer';
+    }
+    if (scene.peekedReflow) {
+      const vpEl = $('chapterViewport');
+      this.updatePagination();
+      if (vpEl) requestAnimationFrame(() => vpEl.classList.remove('no-page-transition'));
+    }
+  }
+  async _cancelInteractiveCurl(scene) {
     this._turning = true;
+    const startP = scene.progress;
+    const startTilt = scene.tilt || 0;
+    const cleanup = () => this._teardownInteractiveCurl(scene);
+    this._activeTurnCleanup = cleanup;
+    try {
+      await this._runTurnRaf(startP, 0, Math.max(95, Math.round(180 * startP)), CURL_OUT_EASE, (p, t) => {
+        this._setCurlProgress(scene, p, startTilt * (1 - t));
+      });
+    } finally {
+      if (this._activeTurnCleanup === cleanup) this._activeTurnCleanup = null;
+      cleanup();
+      this._turning = false;
+    }
+  }
+  async _completeInteractiveCurl(delta, scene, speed = 0) {
+    this._turning = true;
+    const vpEl = this.type === 'reflowable' ? $('chapterViewport') : null;
+    vpEl?.classList.add('no-page-transition');
+    const cleanup = () => {
+      try { scene.stage?.remove(); } catch { /* ignore */ }
+      if (scene.layer) { scene.layer.hidden = true; scene.layer.className = 'page-turn-layer'; }
+      if (vpEl) requestAnimationFrame(() => vpEl.classList.remove('no-page-transition'));
+    };
+    this._activeTurnCleanup = cleanup;
     let committed = false;
     try {
+      scene.peekedReflow = false;
       const load = Promise.resolve(this._commitTurn(delta)).catch(() => null);
       committed = true;
-      // PDF 重绘需要一点时间；期间旧页快照盖住画面，不会闪白
-      await Promise.race([load, new Promise(r => setTimeout(r, type === 'pdf' ? 900 : 260))]);
-      if (spread) {
-        // 翻过去的那一页背面是“新左页 / 新右页”，切换完成后再拍快照
-        const backEl = delta > 0 ? elA : elB;
-        const backPage = this._snapshotMediaPage(backEl, type);
-        if (backPage) {
-          const rect = delta > 0 ? slotB : slotA;
-          this._styleFlipPage(backPage, 0, 0, rect.width, rect.height);
-          this._attachCurvedBack(curls[0], backPage);
-        }
-      }
-      await this._playFlip({
-        flip, leaf, angleTo: sign * (spread ? 180 : 90), cast, glosses, ghost, curls,
-        duration: spread ? 460 : 380, fadeOut: spread
-      });
+      const startP = scene.progress;
+      const startTilt = scene.tilt || 0;
+      const boost = speed > 0.9 ? 0.72 : 1;
+      const remainMs = clamp(Math.round(250 * (1 - startP) * boost), 95, 240);
+      await Promise.all([
+        this._runTurnRaf(startP, 1, remainMs, CURL_OUT_EASE, (p, t) => {
+          this._setCurlProgress(scene, p, startTilt * (1 - t));
+        }),
+        Promise.race([load, new Promise(r => setTimeout(r, 260))])
+      ]);
+    } finally {
+      if (this._activeTurnCleanup === cleanup) this._activeTurnCleanup = null;
+      cleanup();
+      this._turning = false;
+      if (committed) this.showPageFlash();
+      this._drainQueuedTurn();
+    }
+  }
+  async _flipTurn(delta) {
+    if (this._turning) return true;
+    const layer = $('pageTurnLayer');
+    if (!layer) return false;
+    layer.hidden = false;
+    layer.className = 'page-turn-layer flip-mode';
+    const snap = this._captureCurrentTurnSnapshot(layer);
+    if (!snap) {
+      layer.hidden = true;
+      layer.className = 'page-turn-layer';
+      return false;
+    }
+    const scene = this._mountCurlScene(layer, snap, delta);
+    const vpEl = this.type === 'reflowable' ? $('chapterViewport') : null;
+    vpEl?.classList.add('no-page-transition');
+    this._turning = true;
+    const cleanup = () => {
+      try { scene.stage?.remove(); } catch { /* ignore */ }
+      layer.hidden = true;
+      layer.className = 'page-turn-layer';
+      if (vpEl) requestAnimationFrame(() => vpEl.classList.remove('no-page-transition'));
+    };
+    this._activeTurnCleanup = cleanup;
+    let committed = false;
+    try {
+      // 立即提交翻页并在首帧同步启动 GPU 卷页动画（不再像旧版那样先卡等 900ms 才开始动！）
+      const load = Promise.resolve(this._commitTurn(delta)).catch(() => null);
+      committed = true;
+      const duration = this.isSpread() ? 310 : 265;
+      await Promise.all([
+        this._runTurnRaf(0, 1, duration, CURL_TAP_EASE, (p) => {
+          const arcTilt = Math.sin(Math.PI * p) * (delta > 0 ? -2.2 : 2.2);
+          this._setCurlProgress(scene, p, arcTilt);
+        }),
+        Promise.race([load, new Promise(r => setTimeout(r, 280))])
+      ]);
     } catch (err) {
       console.warn('翻页动画异常', err);
     } finally {
-      this._flipEnd(layer, flip, null);
+      if (this._activeTurnCleanup === cleanup) this._activeTurnCleanup = null;
+      cleanup();
       this._turning = false;
       if (committed) this.showPageFlash();
+      this._drainQueuedTurn();
     }
     return committed;
+  }
+
+  // ---------- GPU 整页左右覆盖滑动（整张书页带阴影滑出 + 底层新页微视差同步滑入，支持实时跟手与点击） ----------
+  _beginInteractiveSlide(dir) {
+    const layer = $('pageTurnLayer');
+    if (!layer) return null;
+    layer.hidden = false;
+    layer.className = 'page-turn-layer slide-mode';
+    const snap = this._captureCurrentTurnSnapshot(layer);
+    if (!snap) {
+      layer.hidden = true;
+      layer.className = 'page-turn-layer';
+      return null;
+    }
+    const { left, top, width: W, height: H, pageEl } = snap;
+    const stage = document.createElement('div');
+    stage.className = 'pt-slide-stage';
+    stage.style.cssText = `left:${left}px;top:${top}px;width:${W}px;height:${H}px;`;
+    const card = document.createElement('div');
+    card.className = `pt-slide-card ${dir > 0 ? 'dir-next' : 'dir-prev'}`;
+    card.appendChild(pageEl);
+    stage.appendChild(card);
+    layer.appendChild(stage);
+    const scene = { layer, stage, card, width: W, height: H, dir, progress: 0, underParallaxEl: null, peekedReflow: false };
+    this._attachPreviewUnderLayer(scene, dir);
+    this._setSlideProgress(scene, 0);
+    return scene;
+  }
+  _setSlideProgress(scene, rawP) {
+    const p = clamp(rawP, 0, 1);
+    scene.progress = p;
+    const W = scene.width;
+    const sign = scene.dir > 0 ? -1 : 1;
+    scene.card.style.transform = `translate3d(${(sign * p * W * 1.04).toFixed(1)}px, 0, 0)`;
+    if (scene.underParallaxEl) {
+      const underX = -sign * (1 - p) * W * 0.22;
+      scene.underParallaxEl.style.transform = Math.abs(underX) < 0.3 ? '' : `translate3d(${underX.toFixed(1)}px, 0, 0)`;
+    }
+  }
+  _teardownInteractiveSlide(scene) {
+    if (!scene) return;
+    if (scene.underParallaxEl) scene.underParallaxEl.style.transform = '';
+    try { scene.stage?.remove(); } catch { /* ignore */ }
+    if (scene.layer) {
+      scene.layer.hidden = true;
+      scene.layer.className = 'page-turn-layer';
+    }
+    if (scene.peekedReflow) {
+      const vpEl = $('chapterViewport');
+      this.updatePagination();
+      if (vpEl) requestAnimationFrame(() => vpEl.classList.remove('no-page-transition'));
+    }
+  }
+  async _cancelInteractiveSlide(scene) {
+    this._turning = true;
+    const startP = scene.progress;
+    const cleanup = () => this._teardownInteractiveSlide(scene);
+    this._activeTurnCleanup = cleanup;
+    try {
+      await this._runTurnRaf(startP, 0, Math.max(85, Math.round(165 * startP)), CURL_OUT_EASE, (p) => {
+        this._setSlideProgress(scene, p);
+      });
+    } finally {
+      if (this._activeTurnCleanup === cleanup) this._activeTurnCleanup = null;
+      cleanup();
+      this._turning = false;
+    }
+  }
+  async _completeInteractiveSlide(delta, scene, speed = 0) {
+    this._turning = true;
+    const vpEl = this.type === 'reflowable' ? $('chapterViewport') : null;
+    vpEl?.classList.add('no-page-transition');
+    const cleanup = () => {
+      if (scene.underParallaxEl) scene.underParallaxEl.style.transform = '';
+      try { scene.stage?.remove(); } catch { /* ignore */ }
+      if (scene.layer) { scene.layer.hidden = true; scene.layer.className = 'page-turn-layer'; }
+      if (vpEl) requestAnimationFrame(() => vpEl.classList.remove('no-page-transition'));
+    };
+    this._activeTurnCleanup = cleanup;
+    let committed = false;
+    try {
+      scene.peekedReflow = false;
+      const load = Promise.resolve(this._commitTurn(delta)).catch(() => null);
+      committed = true;
+      const startP = scene.progress;
+      const boost = speed > 0.9 ? 0.72 : 1;
+      const remainMs = clamp(Math.round(220 * (1 - startP) * boost), 85, 215);
+      await Promise.all([
+        this._runTurnRaf(startP, 1, remainMs, CURL_OUT_EASE, (p) => {
+          this._setSlideProgress(scene, p);
+        }),
+        Promise.race([load, new Promise(r => setTimeout(r, 230))])
+      ]);
+    } finally {
+      if (this._activeTurnCleanup === cleanup) this._activeTurnCleanup = null;
+      cleanup();
+      this._turning = false;
+      if (committed) this.showPageFlash();
+      this._drainQueuedTurn();
+    }
+  }
+  async _slideTurn(delta, dragOffset = 0) {
+    const layer = $('pageTurnLayer');
+    if (!layer) { this._commitTurn(delta); this.showPageFlash(); return; }
+    layer.hidden = false;
+    layer.className = 'page-turn-layer slide-mode';
+    const snap = this._captureCurrentTurnSnapshot(layer);
+    if (!snap) {
+      layer.hidden = true;
+      layer.className = 'page-turn-layer';
+      this._commitTurn(delta);
+      this.showPageFlash();
+      return;
+    }
+    const { left, top, width: W, height: H, pageEl } = snap;
+    const stage = document.createElement('div');
+    stage.className = 'pt-slide-stage';
+    stage.style.cssText = `left:${left}px;top:${top}px;width:${W}px;height:${H}px;`;
+    const card = document.createElement('div');
+    card.className = `pt-slide-card ${delta > 0 ? 'dir-next' : 'dir-prev'}`;
+    card.appendChild(pageEl);
+    stage.appendChild(card);
+    layer.appendChild(stage);
+
+    const vpEl = this.type === 'reflowable' ? $('chapterViewport') : null;
+    const underEl = this.type === 'reflowable' ? vpEl : (this.type === 'pdf' ? $('pdfPages') : $('comicPages'));
+    vpEl?.classList.add('no-page-transition');
+    const scene = { layer, stage, card, width: W, height: H, dir: delta, progress: 0, underParallaxEl: underEl, peekedReflow: false };
+    const startP = clamp(Math.abs(dragOffset) / Math.max(1, W), 0, 0.9);
+    this._setSlideProgress(scene, startP);
+
+    this._turning = true;
+    const cleanup = () => {
+      if (underEl) underEl.style.transform = '';
+      try { stage.remove(); } catch { /* ignore */ }
+      layer.hidden = true;
+      layer.className = 'page-turn-layer';
+      if (vpEl) requestAnimationFrame(() => vpEl.classList.remove('no-page-transition'));
+    };
+    this._activeTurnCleanup = cleanup;
+    try {
+      const load = Promise.resolve(this._commitTurn(delta)).catch(() => null);
+      await Promise.all([
+        this._runTurnRaf(startP, 1, Math.max(95, Math.round(220 * (1 - startP))), CURL_OUT_EASE, (p) => {
+          this._setSlideProgress(scene, p);
+        }),
+        Promise.race([load, new Promise(r => setTimeout(r, 240))])
+      ]);
+    } finally {
+      if (this._activeTurnCleanup === cleanup) this._activeTurnCleanup = null;
+      cleanup();
+      this._turning = false;
+      this.showPageFlash();
+      this._drainQueuedTurn();
+    }
   }
   toggleSettings(force) {
     const drawer = $('settingsDrawer');
@@ -3721,6 +4179,7 @@ export class Reader {
       }
     } else {
       vp.scrollTop = 0;
+      this._updateScrollChapterBar();
       requestAnimationFrame(() => {
         if (opts.anchor) {
           this.locateAnchorInChapter(opts.anchor);
@@ -3734,6 +4193,7 @@ export class Reader {
           const max = vp.scrollHeight - vp.clientHeight;
           if (max > 0) vp.scrollTop = max * opts.scrollRatio;
         }
+        this._updateGlobalProgressUI();
       });
     }
     if (!this._bookPageCounts) this._scheduleBookPageCounts();
@@ -3837,6 +4297,59 @@ export class Reader {
     const pageWidth = parseFloat(css.getPropertyValue('--page-width')) || this.settings.contentWidth || 760;
     return { gap, pageWidth, spread: this.isSpread() };
   }
+  _updateScrollChapterBar() {
+    const bar = $('scrollChapterBar');
+    if (!bar) return;
+    if (this.type !== 'reflowable' || this.settings.viewMode === 'paginated' || !this.book?.chapters?.length) {
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    const prevIdx = this.chapterIndex - 1;
+    const nextIdx = this.chapterIndex + 1;
+    const hasPrev = prevIdx >= 0;
+    const hasNext = nextIdx < this.book.chapters.length;
+    const nextTitle = hasNext ? (this.book.chapters[nextIdx]?.title || `第 ${nextIdx + 1} 章`) : '';
+    bar.innerHTML = `
+      <div class="scb-row">
+        <button type="button" class="scb-btn" data-scb="prev"${hasPrev ? '' : ' disabled'}>← 上一章</button>
+        <button type="button" class="scb-btn primary" data-scb="next"${hasNext ? '' : ' disabled'}>${hasNext ? `下一章：${escapeHtml(nextTitle)} →` : '已到最后一章'}</button>
+      </div>
+      <div class="scb-hint">${hasNext ? '继续上拉或点击按钮进入下一章' : '全书已读完'}</div>`;
+    bar.onclick = (e) => {
+      const btn = e.target.closest('button[data-scb]');
+      if (!btn || btn.disabled) return;
+      if (btn.dataset.scb === 'prev' && hasPrev) this.loadChapter(prevIdx, { scrollRatio: 0 });
+      if (btn.dataset.scb === 'next' && hasNext) this.loadChapter(nextIdx, { scrollRatio: 0 });
+    };
+  }
+  _updateRunningChrome(overridePage = null) {
+    const head = $('pageRunningHead');
+    const footL = $('pageFootLeft');
+    const footR = $('pageFootRight');
+    if (!head || !footL || !footR) return;
+    if (this.type !== 'reflowable' || this.settings.viewMode !== 'paginated') return;
+    const chTitle = this.book?.chapters?.[this.chapterIndex]?.title || '';
+    const bookTitle = this.book?.title || '';
+    head.textContent = chTitle || bookTitle;
+    const curPage = overridePage !== null ? clamp(overridePage, 0, Math.max(0, this.paginatedTotal - 1)) : this.paginatedPage;
+    const counts = this._bookPageCounts;
+    if (counts?.length === this.book?.chapters?.length) {
+      let before = 0;
+      for (let i = 0; i < this.chapterIndex; i++) before += Math.max(1, counts[i] || 1);
+      const total = counts.reduce((s, n) => s + Math.max(1, n || 1), 0);
+      const idx = clamp(before + curPage, 0, Math.max(0, total - 1));
+      const pct = total > 1 ? Math.round((idx / (total - 1)) * 100) : 0;
+      footL.textContent = `本章 ${curPage + 1}/${this.paginatedTotal}`;
+      footR.textContent = `${idx + 1} / ${total} · ${pct}%`;
+    } else {
+      const totalCh = Math.max(1, this.book?.chapters?.length || 1);
+      const chRatio = this.paginatedTotal > 1 ? curPage / (this.paginatedTotal - 1) : 0;
+      const estPct = Math.round(((this.chapterIndex + chRatio) / totalCh) * 100);
+      footL.textContent = `第 ${this.chapterIndex + 1}/${totalCh} 章`;
+      footR.textContent = `${curPage + 1} / ${this.paginatedTotal} 页 · ${clamp(estPct, 0, 100)}%`;
+    }
+  }
   updatePagination() {
     if (this.type !== 'reflowable' || this.settings.viewMode !== 'paginated') {
       this.paginatedTotal = 1;
@@ -3848,9 +4361,10 @@ export class Reader {
     this.paginatedTotal = spread ? Math.max(1, Math.ceil(cols / 2)) : cols;
     this.paginatedPage = clamp(this.paginatedPage, 0, this.paginatedTotal - 1);
     const offset = this.paginatedPage * (pageWidth + gap) * (spread ? 2 : 1);
-    el.style.transform = `translateX(-${offset}px)`;
+    el.style.transform = `translate3d(-${offset}px, 0, 0)`;
     $('chapterIndicator').textContent = `第 ${this.paginatedPage + 1}/${this.paginatedTotal} ${spread ? '跨页' : '页'}`;
     this._updateGlobalProgressUI();
+    this._updateRunningChrome();
   }
   _globalPageInfoForRatio(ratio) {
     const counts = this._bookPageCounts;
@@ -3879,6 +4393,7 @@ export class Reader {
     $('statusRight').textContent = `${Math.round(ratio * 100)}%`;
     if (this.type === 'reflowable' && this._bookPageCounts && this.settings.viewMode === 'paginated') {
       $('chapterIndicator').textContent = `第 ${info.index + 1} / ${info.total} 页`;
+      this._updateRunningChrome();
     }
   }
   _scheduleBookPageCounts() {
@@ -3901,11 +4416,18 @@ export class Reader {
     const probe = document.createElement('div');
     probe.className = 'chapter-content measuring';
     probe.setAttribute('aria-hidden', 'true');
-    probe.style.cssText = `position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;z-index:-1;max-width:none;margin:0;width:${pageWidth}px;height:auto;overflow:visible;column-count:1;column-width:auto;transform:none!important;transition:none!important;`;
+    probe.style.cssText = `position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;z-index:-1;contain:layout style;max-width:none;margin:0;width:${pageWidth}px;height:auto;overflow:visible;column-count:1;column-width:auto;transform:none!important;transition:none!important;`;
     viewport.appendChild(probe);
     const counts = [];
+    let sliceStart = performance.now();
     try {
       for (let i = 0; i < this.book.chapters.length; i++) {
+        if (token !== this._bookPagesToken) return;
+        // 正在拖拽或播放翻页动画时主动挂起让出主线程，杜绝大体积 EPUB 后台排版掉帧
+        while ((this._turning || this._drag) && token === this._bookPagesToken) {
+          await new Promise(resolve => setTimeout(resolve, 90));
+          sliceStart = performance.now();
+        }
         if (token !== this._bookPagesToken) return;
         const data = await this.fetchChapter(i);
         if (token !== this._bookPagesToken) return;
@@ -3916,7 +4438,10 @@ export class Reader {
         const imageOnly = images.length === 1 && copy.textContent.replace(/\s+/g, '').length < 20;
         const cols = imageOnly ? 1 : Math.max(1, Math.ceil((probe.scrollHeight - 2) / pageHeight));
         counts.push(spread ? Math.ceil(cols / 2) : cols);
-        if (i % 8 === 7) await new Promise(resolve => setTimeout(resolve, 0));
+        if (performance.now() - sliceStart > 5) {
+          await new Promise(resolve => setTimeout(resolve, 12));
+          sliceStart = performance.now();
+        }
       }
     } catch { this._bookPagesSignature = ''; return; } finally { probe.remove(); }
     if (token !== this._bookPagesToken) return;
@@ -4649,14 +5174,88 @@ export class Reader {
         await this.renderPdfPageNow();
         $('pdfScroll').scrollTop = 0;
       }
+      this._updateGlobalProgressUI();
       this.scheduleSave();
     } else if (this.type === 'comic') {
       this.page = this.normalizePage(page);
-      this.renderComicPages();
+      if (this._comicFlow() === 'continuous' && this._comicContActive) {
+        const hit = $('comicContinuous')?.querySelector(`[data-page="${this.page}"]`);
+        if (hit) $('comicStage').scrollTop = Math.max(0, hit.offsetTop - 8);
+        const total = this.book.pageCount || 1;
+        $('comicIndicator').textContent = `${this.pageLabel()} / ${total}`;
+        $('readerChapterTitle').textContent = this.pageLabel();
+      } else {
+        this.renderComicPages();
+      }
+      this._updateGlobalProgressUI();
       this.scheduleSave();
     }
   }
+  _syncComicContinuousPage() {
+    if (!this._comicContActive || !this.book?.pages?.length) return;
+    const stage = $('comicStage'), box = $('comicContinuous');
+    if (!stage || !box) return;
+    const mark = stage.getBoundingClientRect().top + Math.min(90, stage.clientHeight * 0.25);
+    let found = 1;
+    for (const el of box.children) {
+      if (el.getBoundingClientRect().top <= mark) found = Number(el.dataset.page) || found;
+      else break;
+    }
+    if (found !== this.page) {
+      this.page = found;
+      const total = this.book.pageCount || 1;
+      $('comicIndicator').textContent = `${this.pageLabel()} / ${total}`;
+      $('readerChapterTitle').textContent = this.pageLabel();
+      this._updateGlobalProgressUI();
+      this.scheduleSave();
+    }
+  }
+  renderComicContinuous() {
+    const stage = $('comicStage'), box = $('comicContinuous'), pair = $('comicPages');
+    if (!stage || !box) return;
+    const total = this.book.pageCount || 1;
+    pair.hidden = true;
+    box.hidden = false;
+    stage.classList.add('continuous');
+    stage.classList.remove('zoomed');
+    if (!this._comicContActive || box.childElementCount !== total) {
+      box.innerHTML = '';
+      for (let i = 1; i <= total; i++) {
+        const wrap = document.createElement('div');
+        wrap.className = 'comic-cont-page';
+        wrap.dataset.page = String(i);
+        const img = document.createElement('img');
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.alt = `第 ${i} 页`;
+        img.src = this.book.pages[i - 1]?.url || '';
+        wrap.appendChild(img);
+        box.appendChild(wrap);
+      }
+      this._comicContActive = true;
+    }
+    if (!this._comicContScroll) {
+      this._comicContScroll = () => this._syncComicContinuousPage();
+      stage.addEventListener('scroll', this._comicContScroll, { passive: true });
+    }
+    $('comicIndicator').textContent = `${this.pageLabel()} / ${total}`;
+    $('readerChapterTitle').textContent = this.pageLabel();
+    requestAnimationFrame(() => {
+      const hit = box.querySelector(`[data-page="${this.page}"]`);
+      if (hit && Math.abs(stage.scrollTop) < 4 && this.page > 1) stage.scrollTop = Math.max(0, hit.offsetTop - 8);
+      this._syncComicContinuousPage();
+    });
+  }
   renderComicPages() {
+    if (this._comicFlow() === 'continuous') {
+      this.renderComicContinuous();
+      return;
+    }
+    const cont = $('comicContinuous');
+    if (cont) cont.hidden = true;
+    $('comicPages').hidden = false;
+    $('comicStage').classList.remove('continuous');
+    this._comicContActive = false;
     const total = this.book.pageCount || 1;
     const spread = this.isSpread();
     const showSecond = spread && !(this.settings.coverSingle && this.page === 1) && this.page + 1 <= total;
@@ -4721,14 +5320,32 @@ export class Reader {
       this.zoom = zoom;
       $('pdfZoomVal').textContent = `${Math.round(zoom * 100)}%`;
       const estW = Math.round(vp.width * zoom), estH = Math.round(vp.height * zoom);
+      const isNearScroll = (el, pad = 1100) => {
+        const sr = scroll.getBoundingClientRect();
+        const r = el.getBoundingClientRect();
+        return r.bottom >= sr.top - pad && r.top <= sr.bottom + pad;
+      };
+      const evictFarCanvases = () => {
+        const loaded = box.querySelectorAll('.pdf-cont-page[data-loaded="1"]');
+        if (loaded.length <= 10) return;
+        const pad = Math.max(2400, scroll.clientHeight * 4);
+        for (const el of loaded) {
+          if (!isNearScroll(el, pad)) {
+            el.dataset.loaded = '';
+            el.replaceChildren();
+          }
+        }
+      };
       const renderOne = async (wrapper) => {
-        if (wrapper.dataset.loaded === '1') return;
+        if (wrapper.dataset.loaded === '1' || !wrapper.isConnected) return;
+        if (!isNearScroll(wrapper, 1100)) return;
         wrapper.dataset.loaded = '1';
         try {
           const canvas = document.createElement('canvas');
           await renderPdfPage(this.pdfDoc, Number(wrapper.dataset.page), canvas, zoom, this.rotation, this._pdfTrim(), this._pdfCrop());
           if ((this._pdfTrim() || this._hasPdfManualCrop()) && this._pdfFit) this._fitPdfCanvasToViewport(canvas, { maxWidth: availW });
           wrapper.replaceChildren(canvas); wrapper.style.width = canvas.style.width; wrapper.style.height = canvas.style.height; wrapper.style.minHeight = '0';
+          evictFarCanvases();
         } catch (err) {
           wrapper.dataset.loaded = ''; wrapper.textContent = '本页渲染失败，滚动后重试';
           wrapper.onclick = (e) => { e.stopPropagation(); wrapper.onclick = null; wrapper.dataset.loaded = ''; renderOne(wrapper); };
@@ -4751,9 +5368,54 @@ export class Reader {
         for (const el of box.children) await renderOne(el);
       }
       this._syncPdfPageIndicator();
-      requestAnimationFrame(() => this._syncPdfContinuousPage());
+      requestAnimationFrame(() => {
+        const hit = box.querySelector(`[data-page="${this.page}"]`);
+        if (hit && this.page > 1) scroll.scrollTop = Math.max(0, hit.offsetTop - 8);
+        this._syncPdfContinuousPage();
+      });
     } catch (err) { this.ctx.toast(`PDF 连续模式失败：${err.message}`, true); }
     finally { this.pdfRendering = false; }
+  }
+  _pdfCacheKey(pageNo, zoom) {
+    const c = this._pdfCrop();
+    const ck = c ? `${c.left || 0},${c.top || 0},${c.right || 0},${c.bottom || 0}` : '';
+    return `${pageNo}|${Number(zoom || this.zoom).toFixed(4)}|${this.rotation}|${this._pdfTrim() ? 1 : 0}|${ck}`;
+  }
+  _getCachedPdfBitmap(pageNo, zoom) {
+    if (!this._pdfBitmapCache) return null;
+    return this._pdfBitmapCache.get(this._pdfCacheKey(pageNo, zoom || this.zoom)) || null;
+  }
+  _schedulePdfAdjacentPreRender(zoom, showSecond) {
+    clearTimeout(this._pdfPreRenderTimer);
+    if (!this.pdfDoc || this._pdfFlow() === 'continuous' || showSecond) return;
+    const total = this.pdfDoc.numPages;
+    const candidates = [this.page + 1, this.page - 1].filter(p => p >= 1 && p <= total);
+    if (!candidates.length) return;
+    this._pdfPreRenderTimer = setTimeout(async () => {
+      if (!this.pdfDoc || this._pdfFlow() === 'continuous') return;
+      this._pdfBitmapCache = this._pdfBitmapCache || new Map();
+      for (const p of candidates) {
+        if (this._turning || this._drag || this.pdfRendering || !this.pdfDoc) return;
+        const key = this._pdfCacheKey(p, zoom);
+        if (this._pdfBitmapCache.has(key)) continue;
+        try {
+          let pZoom = zoom;
+          if (this._pdfFit) {
+            const fitW = await fitWidthScale(this.pdfDoc, p, $('pdfScroll').clientWidth - 20, this.rotation);
+            pZoom = Math.min(zoom, fitW);
+          }
+          const off = document.createElement('canvas');
+          await renderPdfPage(this.pdfDoc, p, off, pZoom, this.rotation, this._pdfTrim(), this._pdfCrop());
+          if (!this.pdfDoc) return;
+          this._pdfBitmapCache.set(this._pdfCacheKey(p, pZoom), off);
+          if (pZoom !== zoom) this._pdfBitmapCache.set(key, off);
+          while (this._pdfBitmapCache.size > 3) {
+            const oldest = this._pdfBitmapCache.keys().next().value;
+            this._pdfBitmapCache.delete(oldest);
+          }
+        } catch { /* 预渲染失败不影响主流程 */ }
+      }
+    }, 90);
   }
   async renderPdfPageNow() {
     if (!this.pdfDoc) return;
@@ -4799,7 +5461,17 @@ export class Reader {
           renderPdfPage(this.pdfDoc, this.page + 1, c2, zoom, this.rotation, this._pdfTrim(), this._pdfCrop())
         ]);
       } else {
-        await renderPdfPage(this.pdfDoc, this.page, c1, zoom, this.rotation, this._pdfTrim(), this._pdfCrop());
+        const cached = this._getCachedPdfBitmap(this.page, zoom);
+        if (cached && cached.width && cached.height) {
+          const dpr = window.devicePixelRatio || 1;
+          c1.width = cached.width;
+          c1.height = cached.height;
+          c1.style.width = `${Math.round(cached.width / dpr)}px`;
+          c1.style.height = `${Math.round(cached.height / dpr)}px`;
+          c1.getContext('2d').drawImage(cached, 0, 0);
+        } else {
+          await renderPdfPage(this.pdfDoc, this.page, c1, zoom, this.rotation, this._pdfTrim(), this._pdfCrop());
+        }
       }
       const immersive = document.body.classList.contains('immersive');
       if ((this._pdfTrim() || this._hasPdfManualCrop() || immersive) && this._pdfFit) {
@@ -4813,11 +5485,8 @@ export class Reader {
         });
       }
       $('pdfPageInput').value = this.page;
-      // 预抓取后续页面对象，翻页与缩放时少一次等待
-      const nextPageNo = this.page + (showSecond ? 2 : 1);
-      if (nextPageNo <= total) {
-        this.pdfDoc.getPage(nextPageNo).then(p => { try { p.cleanup(); } catch { /* ignore */ } }).catch(() => {});
-      }
+      // 空闲预渲染相邻页面位图，下次翻页毫秒级秒切
+      this._schedulePdfAdjacentPreRender(zoom, showSecond);
     } catch (err) { this.ctx.toast(`PDF 渲染失败：${err.message}`, true); }
     finally { this.pdfRendering = false; }
   }
@@ -5053,6 +5722,8 @@ function cubicBezierEase(x1, y1, x2, y2) {
   };
 }
 const FLIP_EASE = cubicBezierEase(.4, .03, .5, .97);
+const CURL_TAP_EASE = cubicBezierEase(.25, .86, .32, 1);
+const CURL_OUT_EASE = cubicBezierEase(.2, .9, .3, 1);
 function escapeAttr(s) {
   return escapeHtml(s).replace(/'/g, '&#39;');
 }

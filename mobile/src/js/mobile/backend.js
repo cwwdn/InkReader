@@ -25,6 +25,7 @@ const DEFAULT_SETTINGS = {
   pageEffect: 'flip',
   pdfTrim: false,
   pdfFlow: 'single',
+  comicFlow: 'single',
   webdavAuto: false,
   customFontName: '',
   fontSize: 18,
