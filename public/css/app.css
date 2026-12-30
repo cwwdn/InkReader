@@ -369,6 +369,8 @@ html[data-theme="dark"] .segmented button.active { color: #14201c; }
   flex: 1; overflow-y: auto; scroll-behavior: auto;
   padding: 46px 24px 80px;
 }
+/* 电子书内嵌 CSS 可能声明 html/body 的竖排或 RTL，只应影响书页内容，绝不能旋转整个应用界面。 */
+html, body { writing-mode: horizontal-tb !important; direction: ltr !important; }
 .chapter-content {
   max-width: var(--content-width, 760px); margin: 0 auto;
   font-family: var(--reader-font, var(--font-serif));
@@ -620,7 +622,7 @@ body.immersive .settings-drawer { top: 0; }
   font-size: 11px; color: var(--muted);
 }
 .status-time { color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.progress-track { position: relative; flex: 1; height: 3px; background: var(--border); border-radius: 3px; cursor: pointer; }
+.progress-track { position: relative; flex: 1; height: 3px; background: var(--border); border-radius: 3px; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
 .progress-track::before { content: ''; position: absolute; inset: -7px 0; }
 .progress-track:hover::after {
   content: attr(data-hover); position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);

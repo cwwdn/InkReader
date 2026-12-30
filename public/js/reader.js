@@ -464,7 +464,8 @@ export class Reader {
       track.dataset.hover = `${Math.round(ratio * 100)}% · ${label}`;
       if (this._progressDragging) {
         $('progressFill').style.width = `${(ratio * 100).toFixed(1)}%`;
-        $('statusRight').textContent = info ? `第 ${info.index + 1}/${info.total} 页` : `${Math.round(ratio * 100)}%`;
+        // 保持百分比文本宽度稳定，避免拖动时挤压轨道导致坐标漂移。
+        $('statusRight').textContent = `${Math.round(ratio * 100)}%`;
       }
     };
     track.onmousemove = (e) => { if (!this._progressDragging) preview(ratioOf(e)); };
