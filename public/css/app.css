@@ -665,6 +665,7 @@ body.immersive .settings-drawer { top: 0; }
 .modal textarea { width: 100%; border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: var(--surface-alt); resize: vertical; outline: none; }
 .modal textarea:focus { border-color: var(--accent); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.modal textarea.ocr-result { min-height: 260px; height: 48vh; line-height: 1.75; font-size: 14px; white-space: pre-wrap; resize: none; }
 .dropzone {
   border: 1.5px dashed var(--border-strong); border-radius: 10px; padding: 34px 20px; text-align: center;
   color: var(--muted); transition: all var(--transition); cursor: pointer;

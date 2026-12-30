@@ -352,6 +352,7 @@
           <button class="icon-btn" id="pdfFitBtn" title="适应宽度">适宽</button>
           <button class="icon-btn" id="pdfFlowBtn" title="切换单页 / 纵向连续滚动">连续</button>
           <button class="icon-btn" id="pdfTrimBtn" title="裁剪扫描页白边">裁白边</button>
+          <button class="icon-btn" id="pdfOcrBtn" title="离线识别当前页文字">OCR</button>
           <button class="icon-btn" id="pdfRotateBtn" title="旋转">↻</button>
         </div>
         <div class="pdf-scroll" id="pdfScroll">
@@ -541,6 +542,19 @@
         <span class="modal-spacer"></span>
         <button class="btn btn-ghost" id="noteCancelBtn">取消</button>
         <button class="btn btn-primary" id="noteSaveBtn">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 扫描页离线 OCR 结果 -->
+  <div class="modal-overlay" id="ocrModal" hidden>
+    <div class="modal modal-note">
+      <div class="modal-header"><h3 id="ocrTitle">识别文字</h3><button class="icon-btn" id="ocrCloseBtn">×</button></div>
+      <p class="data-desc" id="ocrHint">文字由本机离线模型识别，可长按选择或复制；排版与标点可能存在少量误差。</p>
+      <textarea id="ocrResultText" class="ocr-result" readonly spellcheck="false"></textarea>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="ocrCopyBtn">复制全文</button>
+        <button class="btn btn-primary" id="ocrCopyAndCloseBtn">复制并关闭</button>
       </div>
     </div>
   </div>

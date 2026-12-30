@@ -83,3 +83,10 @@ export async function setSelectionMenuSuppressed(suppressed) {
   const native = getNative();
   try { await native?.setSelectionMenuSuppressed?.({ suppressed: !!suppressed }); } catch { /* 旧版原生壳保持兼容 */ }
 }
+
+/** 调用内置中文离线模型识别当前页面图像，返回完整文本与逐行坐标。 */
+export async function nativeRecognizeText(imageBase64) {
+  const native = getNative();
+  if (!native?.recognizeText) throw new Error('当前安装包未接入离线 OCR');
+  return native.recognizeText({ imageBase64 });
+}

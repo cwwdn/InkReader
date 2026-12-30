@@ -888,6 +888,11 @@ export class Reader {
     };
     $('pdfRotateBtn').onclick = () => { this.rotation = (this.rotation + 90) % 360; this._pdfFit = true; this.renderPdfPageNow(); };
     $('pdfTrimBtn').onclick = () => { this.ctx.saveSettings?.({ pdfTrim: !this.settings.pdfTrim }); };
+    $('pdfOcrBtn').onclick = () => { void this.runPdfOcr(); };
+    $('ocrCloseBtn').onclick = () => { $('ocrModal').hidden = true; };
+    $('ocrModal').onclick = (e) => { if (e.target === $('ocrModal')) $('ocrModal').hidden = true; };
+    $('ocrCopyBtn').onclick = () => { void this._copyOcrResult(false); };
+    $('ocrCopyAndCloseBtn').onclick = () => { void this._copyOcrResult(true); };
     $('pdfFlowBtn').onclick = () => { this.ctx.saveSettings?.({ pdfFlow: this.settings.pdfFlow === 'continuous' ? 'single' : 'continuous' }); };
 
     // 漫画控件
@@ -4577,6 +4582,51 @@ export class Reader {
     if (!(scale > 0) || !Number.isFinite(scale) || Math.abs(scale - 1) < 0.01) return;
     canvas.style.width = `${Math.floor(w * scale)}px`;
     canvas.style.height = `${Math.floor(h * scale)}px`;
+  }
+  async runPdfOcr() {
+    if (this.type !== 'pdf' || this._ocrBusy) return;
+    const page = this.page;
+    const canvas = document.getElementById('pdfCanvas');
+    if (!canvas || !canvas.width) { this.ctx.toast?.('当前页面尚未渲染完成，请稍后再试', true); return; }
+    const key = `${this.bookId}:${page}`;
+    this._ocrCache = this._ocrCache || new Map();
+    let text = this._ocrCache.get(key);
+    const btn = document.getElementById('pdfOcrBtn');
+    if (!text) {
+      this._ocrBusy = true;
+      if (btn) { btn.disabled = true; btn.textContent = '识别中…'; }
+      try {
+        const native = await import('/js/mobile/native.js');
+        if (!native.getNative?.()) throw new Error('离线 OCR 目前仅在 Android 安装版提供');
+        const result = await native.nativeRecognizeText(canvas.toDataURL('image/jpeg', 0.92));
+        text = String(result?.text || '').trim();
+        if (text) this._ocrCache.set(key, text);
+      } catch (err) {
+        this.ctx.toast?.(`OCR 失败：${err.message}`, true);
+        return;
+      } finally {
+        this._ocrBusy = false;
+        if (btn) { btn.disabled = false; btn.textContent = 'OCR'; }
+      }
+    }
+    if (!text) { this.ctx.toast?.('未识别到文字，可尝试放大页面或旋转后再试', true); return; }
+    $('ocrTitle').textContent = `识别文字 · 第 ${page} 页`;
+    $('ocrHint').textContent = '文字由本机离线模型识别，可长按选择或复制；排版与标点可能存在少量误差。';
+    $('ocrResultText').value = text;
+    $('ocrModal').hidden = false;
+  }
+  async _copyOcrResult(closeAfter = false) {
+    const text = $('ocrResultText')?.value || '';
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const area = $('ocrResultText');
+      area.focus(); area.select();
+      try { document.execCommand('copy'); } catch { /* ignore */ }
+    }
+    if (closeAfter) $('ocrModal').hidden = true;
+    this.ctx.toast?.(closeAfter ? '已复制识别文字并关闭' : '已复制识别文字');
   }
 
   // ---------- 沉浸 / 自动滚屏 ----------
