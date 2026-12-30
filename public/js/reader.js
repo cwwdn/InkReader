@@ -1342,6 +1342,39 @@ export class Reader {
     else { this._pdfFit = true; }
     this.renderPdfPageNow();
   }
+  async _zoomPdfWithWheel(deltaY) {
+    if (this.type !== 'pdf' || !this.pdfDoc || this.pdfRendering) return;
+    const scroller = $('pdfScroll');
+    const oldW = Math.max(1, scroller.scrollWidth), oldH = Math.max(1, scroller.scrollHeight);
+    const rx = clamp((scroller.scrollLeft + scroller.clientWidth / 2) / oldW, 0, 1);
+    const ry = clamp((scroller.scrollTop + scroller.clientHeight / 2) / oldH, 0, 1);
+    const factor = e2 => e2 < 0 ? 1.1 : 0.9;
+    this._pdfFit = false;
+    this.zoom = clamp(this.zoom * factor(deltaY), 0.5, 3);
+    await this.renderPdfPageNow();
+    requestAnimationFrame(() => {
+      scroller.scrollLeft = Math.max(0, scroller.scrollWidth * rx - scroller.clientWidth / 2);
+      scroller.scrollTop = Math.max(0, scroller.scrollHeight * ry - scroller.clientHeight / 2);
+    });
+  }
+  _applyComicZoom(scale) {
+    const stage = $('comicStage'), pair = $('comicPages');
+    if (!stage || !pair) return;
+    const next = clamp(Number(scale) || 1, 1, 4);
+    this._comicZoom = next;
+    if (next <= 1.001) {
+      this._comicZoom = 1;
+      stage.classList.remove('zoomed');
+      stage.style.overflow = '';
+      pair.style.transform = '';
+      pair.style.transformOrigin = '';
+    } else {
+      stage.classList.add('zoomed');
+      stage.style.overflow = 'auto';
+      pair.style.transformOrigin = 'top left';
+      pair.style.transform = `scale(${next.toFixed(3)})`;
+    }
+  }
 
   onKeyDown(e) {
     // 快捷键录制模式：捕获下一次按键
@@ -1542,6 +1575,12 @@ export class Reader {
     if (this.autoScroll && e.currentTarget === $('chapterViewport')) this.stopAutoScroll();
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
+      if (this.type === 'pdf') { void this._zoomPdfWithWheel(e.deltaY); return; }
+      if (this.type === 'comic') {
+        const next = clamp((this._comicZoom || 1) * (e.deltaY < 0 ? 1.12 : 0.89), 1, 4);
+        this._applyComicZoom(next);
+        return;
+      }
       this.adjustFontSize(e.deltaY < 0 ? 1 : -1);
       return;
     }
@@ -4629,6 +4668,10 @@ export class Reader {
     $('comicPages').classList.toggle('spread', showSecond);
     $('comicStage').classList.toggle('rtl', this.settings.comicDirection === 'rtl');
     $('comicStage').classList.remove('zoomed');
+    $('comicStage').style.overflow = '';
+    $('comicPages').style.transform = '';
+    $('comicPages').style.transformOrigin = '';
+    this._comicZoom = 1;
     $('comicIndicator').textContent = `${this.pageLabel()} / ${total}`;
     $('readerChapterTitle').textContent = this.pageLabel();
     $('comicStage').scrollTop = 0;
