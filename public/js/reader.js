@@ -696,6 +696,9 @@ export class Reader {
 
     // 点击正文：脚注 / 内链、插图放大、已有高亮操作气泡
     $('chapterContent').onclick = (e) => {
+      if (this._suppressStageClickUntil && performance.now() < this._suppressStageClickUntil) {
+        e.preventDefault(); e.stopPropagation(); return;
+      }
       if (this._crossPageSelect) {
         if (Date.now() < (this._crossPageClickGuardUntil || 0)) return;
         this._completeCrossPageAtPoint(e.clientX, e.clientY);
@@ -966,8 +969,19 @@ export class Reader {
     g.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (g.pointers.size === 2 && this.type === 'reflowable') {
       const pts = [...g.pointers.values()];
-      g.pinch = { startDist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1, ratio: 1, startFont: Number(this.settings.fontSize) || 18 };
-      g.axis = 'pinch';
+      if (this._isImageOnlyChapter()) {
+        const z = this._imageZoom || { scale: 1, tx: 0, ty: 0 };
+        g.imagePinch = true;
+        g.pinch = {
+          startDist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1, ratio: 1,
+          startScale: z.scale, startTx: z.tx, startTy: z.ty,
+          startMid: { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }
+        };
+        g.axis = 'pinch';
+      } else {
+        g.pinch = { startDist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1, ratio: 1, startFont: Number(this.settings.fontSize) || 18 };
+        g.axis = 'pinch';
+      }
     } else if (g.pointers.size === 2 && (this.type === 'pdf' || this.type === 'comic')) {
       const pts = [...g.pointers.values()];
       g.pinch = { startDist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1, ratio: 1 };
@@ -975,12 +989,41 @@ export class Reader {
       const pair = this.type === 'pdf' ? $('pdfPages') : $('comicPages');
       pair.classList.add('pinching', 'dragging');
     }
+    if (g.pointers.size === 1 && this.type === 'reflowable' && this._isImageOnlyChapter() && (this._imageZoom?.scale || 1) > 1.01) {
+      const z = this._imageZoom;
+      g.imagePan = { startTx: z.tx, startTy: z.ty };
+    }
   }
   onStagePointerMove(e) {
     const g = this._drag;
     if (!g) return;
     if (!g.pointers.has(e.pointerId)) return;
     g.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (g.axis === 'pinch' && g.pinch && g.imagePinch) {
+      const pts = [...g.pointers.values()];
+      if (pts.length >= 2) {
+        const ratio = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) / g.pinch.startDist;
+        const z = this._imageZoom;
+        z.scale = clamp(g.pinch.startScale * ratio, 1, 5);
+        const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+        z.tx = g.pinch.startTx + (mid.x - g.pinch.startMid.x);
+        z.ty = g.pinch.startTy + (mid.y - g.pinch.startMid.y);
+        this._applyImageZoom();
+        if (e.cancelable) e.preventDefault();
+      }
+      return;
+    }
+    if (g.imagePan && (g.axis === 'image-pan' || !g.axis)) {
+      const dx = e.clientX - g.startX, dy = e.clientY - g.startY;
+      if (Math.hypot(dx, dy) < 3) return;
+      g.axis = 'image-pan';
+      g.moved = true;
+      this._imageZoom.tx = g.imagePan.startTx + dx;
+      this._imageZoom.ty = g.imagePan.startTy + dy;
+      this._applyImageZoom();
+      if (e.cancelable) e.preventDefault();
+      return;
+    }
     if (this.type === 'reflowable' && this.settings.viewMode === 'scroll' && g.axis !== 'pinch' && g.pointers.size < 2) return;
     if (g.axis === 'pinch' && g.pinch) {
       const pts = [...g.pointers.values()];
@@ -1037,10 +1080,18 @@ export class Reader {
     if (g.pinch) {
       if (g.pointers.size >= 1) return; // 等待所有手指抬起再统一处理
       const ratio = g.pinch.ratio;
+      const imagePinch = !!g.imagePinch;
       g.pinch = null;
       g.axis = 'done';
-      this.endPinch(ratio);
+      if (imagePinch) this._endImagePinch(ratio); else this.endPinch(ratio);
       this._drag = null;
+      return;
+    }
+    if (g.axis === 'image-pan') {
+      if (g.pointers.size === 0) {
+        this._suppressStageClickUntil = performance.now() + 380;
+        this._drag = null;
+      }
       return;
     }
     if (g.axis === 'x' && g.dragging) {
@@ -1053,7 +1104,11 @@ export class Reader {
     const g = this._drag;
     if (!g) return;
     g.pointers.delete(e.pointerId);
-    if (g.pinch && g.pointers.size === 0) { this.endPinch(1); this._drag = null; return; }
+    if (g.pinch && g.pointers.size === 0) {
+      if (g.imagePinch) this._endImagePinch(g.pinch.ratio || 1); else this.endPinch(1);
+      this._drag = null;
+      return;
+    }
     if (g.pointers.size === 0) {
       if (g.dragging) this.finishFollowDrag(g, e, false);
       else this.resetDrag();
@@ -1117,6 +1172,44 @@ export class Reader {
       if (vp && this.type === 'reflowable') $('chapterContent').style.transform = '';
       ['pdfPages', 'comicPages'].forEach(id => { const el = $(id); if (el) { el.classList.remove('dragging', 'pinching'); el.style.transform = ''; } });
       if (this.type === 'reflowable') this.updatePagination();
+    }
+  }
+  _isImageOnlyChapter() {
+    const content = $('chapterContent');
+    if (!content || !$('chapterViewport')?.classList.contains('paginated')) return false;
+    const imgs = [...content.querySelectorAll('img')].filter(img => img.getBoundingClientRect().width > 0);
+    if (imgs.length !== 1) return false;
+    const clone = content.cloneNode(true);
+    clone.querySelectorAll('style, script').forEach(el => el.remove());
+    return clone.textContent.replace(/\s+/g, '').length < 20;
+  }
+  _applyImageZoom() {
+    const img = document.querySelector('#chapterContent img');
+    const z = this._imageZoom;
+    if (!img || !z) return;
+    if (z.scale <= 1.001) {
+      z.scale = 1; z.tx = 0; z.ty = 0;
+      img.style.transform = ''; img.style.transformOrigin = ''; img.style.transition = '';
+      return;
+    }
+    const maxX = Math.max(0, img.clientWidth * (z.scale - 1) / 2);
+    const maxY = Math.max(0, img.clientHeight * (z.scale - 1) / 2);
+    z.tx = clamp(z.tx, -maxX, maxX);
+    z.ty = clamp(z.ty, -maxY, maxY);
+    img.style.transformOrigin = 'center center';
+    img.style.transition = 'none';
+    img.style.transform = `translate(${z.tx.toFixed(1)}px, ${z.ty.toFixed(1)}px) scale(${z.scale.toFixed(3)})`;
+  }
+  _endImagePinch(ratio) {
+    const z = this._imageZoom || { scale: 1, tx: 0, ty: 0 };
+    if (z.scale <= 1.02) this._imageZoom = { scale: 1, tx: 0, ty: 0 };
+    this._applyImageZoom();
+    const el = $('pageFlash');
+    if (el) {
+      el.textContent = this._imageZoom.scale > 1.001 ? `图片放大 ${Math.round(this._imageZoom.scale * 100)}%` : '已还原图片';
+      el.classList.add('show');
+      clearTimeout(this._flashTimer);
+      this._flashTimer = setTimeout(() => el.classList.remove('show'), 900);
     }
   }
   previewPinch(ratio) {
@@ -3458,6 +3551,7 @@ export class Reader {
     }
     const { html, css } = chapterData;
     content.innerHTML = `${css ? `<style>@layer book{${css}}</style>` : ''}${html || '<p>此章节暂无内容。</p>'}`;
+    this._imageZoom = { scale: 1, tx: 0, ty: 0 };
     content.querySelectorAll('img').forEach(img => { img.draggable = false; img.loading = 'lazy'; });
     this._guardImages(content);
     $('readerChapterTitle').textContent = chapter.title;
