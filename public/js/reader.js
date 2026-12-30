@@ -4662,7 +4662,12 @@ export class Reader {
       if ((this.settings.pdfTrim || this._hasPdfManualCrop()) && this._pdfFit) {
         const maxWidth = Math.max(120, ($('pdfScroll').clientWidth - (showSecond ? 28 : 20)) / (showSecond ? 2 : 1));
         const maxHeight = Math.max(200, $('pdfScroll').clientHeight - 12);
-        for (const cv of showSecond ? [c1, c2] : [c1]) this._fitPdfCanvasToViewport(cv, { maxWidth, maxHeight });
+        const cover = document.body.classList.contains('immersive') && !showSecond;
+        for (const cv of showSecond ? [c1, c2] : [c1]) this._fitPdfCanvasToViewport(cv, { maxWidth, maxHeight, cover });
+        if (cover) requestAnimationFrame(() => {
+          const sc = $('pdfScroll');
+          if (sc.scrollWidth > sc.clientWidth) sc.scrollLeft = (sc.scrollWidth - sc.clientWidth) / 2;
+        });
       }
       $('pdfPageInput').value = this.page;
       // 预抓取后续页面对象，翻页与缩放时少一次等待
@@ -4709,11 +4714,11 @@ export class Reader {
     this.ctx.saveSettings?.({ pdfManualCrop: crop });
     this.ctx.toast?.('手动裁剪已应用');
   }
-  _fitPdfCanvasToViewport(canvas, { maxWidth, maxHeight = 0 }) {
+  _fitPdfCanvasToViewport(canvas, { maxWidth, maxHeight = 0, cover = false }) {
     const w = parseFloat(canvas.style.width), h = parseFloat(canvas.style.height);
     if (!(w > 0) || !(h > 0)) return;
     let scale = maxWidth / w;
-    if (maxHeight > 0) scale = Math.min(scale, maxHeight / h);
+    if (maxHeight > 0) scale = cover ? Math.max(scale, maxHeight / h) : Math.min(scale, maxHeight / h);
     if (!(scale > 0) || !Number.isFinite(scale) || Math.abs(scale - 1) < 0.01) return;
     canvas.style.width = `${Math.floor(w * scale)}px`;
     canvas.style.height = `${Math.floor(h * scale)}px`;
@@ -4724,7 +4729,21 @@ export class Reader {
     $('fullscreenBtn').classList.toggle('active', on);
     $('immersiveExitZone').hidden = !on;
     setTimeout(() => this.applySettings(), 30);
-    this.ctx.toast(on ? '沉浸模式：点击顶部或按 F / Esc 退出' : '已退出沉浸模式');
+    if (this.type === 'reflowable' && this._isImageOnlyChapter()) {
+      clearTimeout(this._imageImmersiveTimer);
+      this._imageImmersiveTimer = setTimeout(() => {
+        const img = document.querySelector('#chapterContent img');
+        if (!img) return;
+        if (on) {
+          const clip = $('pageClip').getBoundingClientRect();
+          const target = Math.min(5, Math.max(1, clip.height / Math.max(1, img.clientHeight)));
+          this._imageZoom = { scale: target, tx: 0, ty: 0 };
+        } else this._imageZoom = { scale: 1, tx: 0, ty: 0 };
+        this._applyImageZoom();
+      }, 120);
+    }
+    const touch = window.matchMedia?.('(pointer: coarse)').matches;
+    this.ctx.toast(on ? (touch ? '沉浸阅读：轻点屏幕顶部退出' : '沉浸模式：点击顶部或按 F / Esc 退出') : '已退出沉浸模式');
   }
   toggleAutoScroll() {
     if (this.autoScroll) { this.stopAutoScroll(); return; }

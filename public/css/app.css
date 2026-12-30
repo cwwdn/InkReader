@@ -593,7 +593,8 @@ body.immersive .settings-drawer { top: 0; }
 .pdf-toolbar input[type="number"] { width: 52px; text-align: center; border: 1px solid var(--border); border-radius: 6px; padding: 4px; background: var(--surface-alt); }
 .toolbar-divider { width: 1px; height: 18px; background: var(--border); margin: 0 6px; }
 #pdfFitBtn { width: auto; padding: 0 9px; font-size: 12px; }
-.pdf-scroll { flex: 1; overflow: auto; display: flex; justify-content: center; align-items: flex-start; padding: 24px; }
+.pdf-scroll { flex: 1; overflow: auto; display: flex; justify-content: flex-start; align-items: flex-start; padding: 24px; }
+.pdf-scroll > .page-pair, .pdf-scroll > #pdfContinuous { margin: auto; }
 .page-pair { display: flex; align-items: stretch; justify-content: center; gap: 0; position: relative; }
 .page-pair.spread > :not([hidden]) + :not([hidden]) {
   border-left: 1px solid rgba(0,0,0,.14);

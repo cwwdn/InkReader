@@ -275,7 +275,7 @@ button, a, input, select, textarea { touch-action: manipulation; }
   /* 漫画：翻页交给手势，只把"适应方式"并入底栏进度行，消除重复工具栏 */
   .comic-toolbar { display: none !important; }
   .ink-m-fit { display: none !important; }
-  body.immersive .immersive-exit-zone { opacity: 1; height: 48px; padding-top: env(safe-area-inset-top, 0px); font-size: 11px; }
+  body.immersive .immersive-exit-zone { opacity: 0; pointer-events: auto; height: 52px; padding-top: env(safe-area-inset-top, 0px); background: transparent; }
 
   .ink-m-sheet { display: flex; position: fixed; inset: 0; z-index: 90; align-items: flex-end; }
   .ims-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, .55); }
