@@ -587,12 +587,18 @@ body.immersive .settings-drawer { top: 0; }
 /* PDF */
 .pdf-container { height: 100%; display: flex; flex-direction: column; }
 .pdf-toolbar {
-  height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; height: auto; flex-shrink: 0; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 8px;
+  padding: 4px 12px;
   background: var(--surface); border-bottom: 1px solid var(--border); font-size: 12px;
 }
 .pdf-toolbar input[type="number"] { width: 52px; text-align: center; border: 1px solid var(--border); border-radius: 6px; padding: 4px; background: var(--surface-alt); }
 .toolbar-divider { width: 1px; height: 18px; background: var(--border); margin: 0 6px; }
 #pdfFitBtn { width: auto; padding: 0 9px; font-size: 12px; }
+.pdf-toolbar #pdfFitBtn, .pdf-toolbar #pdfFlowBtn, .pdf-toolbar #pdfTrimBtn,
+.pdf-toolbar #pdfManualCropBtn, .pdf-toolbar #pdfSpreadBtn {
+  width: auto; min-width: 46px; padding: 0 9px; white-space: nowrap; flex: 0 0 auto; font-size: 12px;
+}
+.pdf-toolbar #pdfZoomVal, .pdf-toolbar #pdfPageTotal { white-space: nowrap; flex: 0 0 auto; }
 .pdf-scroll { flex: 1; overflow: auto; display: flex; justify-content: flex-start; align-items: flex-start; padding: 24px; }
 .pdf-scroll > .page-pair, .pdf-scroll > #pdfContinuous { margin: auto; }
 .page-pair { display: flex; align-items: stretch; justify-content: center; gap: 0; position: relative; }
