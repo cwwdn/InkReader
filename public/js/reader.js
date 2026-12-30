@@ -1018,6 +1018,10 @@ export class Reader {
       if (Math.hypot(dx, dy) < 3) return;
       g.axis = 'image-pan';
       g.moved = true;
+      const img = document.querySelector('#chapterContent img');
+      const maxX = img ? Math.max(0, img.clientWidth * (this._imageZoom.scale - 1) / 2) : 0;
+      const wantedTx = g.imagePan.startTx + dx;
+      g.edgeDirection = wantedTx < -maxX - 30 ? 1 : (wantedTx > maxX + 30 ? -1 : 0);
       this._imageZoom.tx = g.imagePan.startTx + dx;
       this._imageZoom.ty = g.imagePan.startTy + dy;
       this._applyImageZoom();
@@ -1062,7 +1066,12 @@ export class Reader {
     }
     if (g.axis === 'scroll') {
       if (e.cancelable) e.preventDefault();
-      $('pdfScroll').scrollLeft = g.startScrollLeft - dx;
+      const scroller = $('pdfScroll');
+      const max = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+      const wanted = g.startScrollLeft - dx;
+      scroller.scrollLeft = clamp(wanted, 0, max);
+      g.moved = true;
+      g.edgeDirection = wanted > max + 34 ? 1 : (wanted < -34 ? -1 : 0);
       return;
     }
     if (g.axis === 'x' && g.dragging) {
@@ -1087,10 +1096,12 @@ export class Reader {
       this._drag = null;
       return;
     }
-    if (g.axis === 'image-pan') {
+    if (g.axis === 'scroll' || g.axis === 'image-pan') {
       if (g.pointers.size === 0) {
         this._suppressStageClickUntil = performance.now() + 380;
+        const dir = g.edgeDirection || 0;
         this._drag = null;
+        if (dir && this.canTurn(dir)) this.turnPage(dir);
       }
       return;
     }
@@ -3610,6 +3621,17 @@ export class Reader {
       });
     }
     if (!this._bookPageCounts) this._scheduleBookPageCounts();
+    if (this.type === 'reflowable' && document.body.classList.contains('immersive') && this._isImageOnlyChapter()) {
+      requestAnimationFrame(() => {
+        if (!document.body.classList.contains('immersive') || !this._isImageOnlyChapter()) return;
+        const img = document.querySelector('#chapterContent img');
+        if (!img) return;
+        const clip = $('pageClip').getBoundingClientRect();
+        const target = Math.min(5, Math.max(1, clip.height / Math.max(1, img.clientHeight)));
+        this._imageZoom = { scale: target, tx: 0, ty: 0 };
+        this._applyImageZoom();
+      });
+    }
     this.scheduleSave();
   }
   locateTextInChapter(text, hid, flash = true) {
