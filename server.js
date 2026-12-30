@@ -128,6 +128,31 @@ function makeFallbackCover(book) {
 </svg>`;
 }
 
+/** 图片型 MOBI/AZW 实际是逐页漫画：转换为漫画阅读模式，桌面端才能使用双页、适宽/适高、拖动缩放等交互。 */
+function imageOnlyMobiPages(contents, bookId) {
+  if (!Array.isArray(contents) || contents.length < 2) return null;
+  const pages = [];
+  for (const chapter of contents) {
+    const html = String(chapter?.html || '');
+    const imgs = [...html.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi)];
+    const plain = html.replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, '').replace(/&nbsp;/gi, '').replace(/\s+/g, '');
+    if (imgs.length !== 1 || plain.length >= 20) return null;
+    let url = imgs[0][1].replace(/&amp;/g, '&');
+    if (!/^https?:/i.test(url) && !url.startsWith('/')) url = `/api/books/${bookId}/assets/${encodeURIComponent(url)}`;
+    pages.push({ index: pages.length, url, title: `第 ${pages.length + 1} 页` });
+  }
+  return pages;
+}
+
+function applyMobiComicConversion(target, pages) {
+  target.type = 'comic';
+  target.pages = pages;
+  target.pageCount = pages.length;
+  target.chapters = [{ id: 'c0', index: 0, spineIndex: 0, title: '全本', selector: '', level: 0 }];
+  target.chapterCount = 1;
+  target.position = { chapterIndex: 0, spineIndex: 0, scrollRatio: 0, page: 1, zoom: 1.2 };
+}
+
 async function importBookFile(sourcePath, originalName) {
   const fileName = safeFileName(originalName || path.basename(sourcePath));
   if (!isSupported(fileName)) {
@@ -171,7 +196,9 @@ async function importBookFile(sourcePath, originalName) {
     for (let i = 0; i < parsed.spineCount; i++) {
       contents.push(await parsed.loadSpineChapter(i));
     }
-    fs.writeFileSync(getContentFile(id), JSON.stringify(contents));
+    const mobiPages = /^\.(mobi|azw|azw3)$/i.test(ext) ? imageOnlyMobiPages(contents, id) : null;
+    if (mobiPages) applyMobiComicConversion(parsed, mobiPages);
+    else fs.writeFileSync(getContentFile(id), JSON.stringify(contents));
   } else if (parsed.type === 'pdf' && parsed.pageTexts?.length) {
     fs.writeFileSync(getSearchFile(id), JSON.stringify(parsed.pageTexts));
   }
@@ -1107,7 +1134,22 @@ export function startServer({ port = Number(process.env.PORT || 3000), dataDir }
 /** 修复旧版解析器留下的“0 章节”记录：从已落盘的 source 原文件重新解析，不触碰阅读进度和笔记。 */
 async function repairBrokenReflowableBooks() {
   for (const book of db.books) {
-    if (book?.type !== 'reflowable' || (Array.isArray(book.chapters) && book.chapters.length)) continue;
+    if (book?.type !== 'reflowable') continue;
+    const isMobi = /^(mobi|azw|azw3)$/i.test(String(book.format || '')) || /\.(mobi|azw|azw3)$/i.test(String(book.fileName || ''));
+    // 已导入过的图片型 MOBI：无需重新导入，直接从章节缓存升级为漫画模式。
+    if (isMobi) {
+      try {
+        const cached = JSON.parse(fs.readFileSync(getContentFile(book.id), 'utf8'));
+        const pages = imageOnlyMobiPages(cached, book.id);
+        if (pages) {
+          applyMobiComicConversion(book, pages);
+          db.save();
+          console.log(`[repair] 已将图片型 MOBI 升级为漫画模式：${book.title || book.fileName}（${pages.length} 页）`);
+          continue;
+        }
+      } catch { /* 缓存缺失时继续走损坏记录重解析 */ }
+    }
+    if (Array.isArray(book.chapters) && book.chapters.length) continue;
     try {
       const dir = getBookDir(book.id);
       const stored = fs.existsSync(dir) ? fs.readdirSync(dir).find(n => /^source\.[^.]+$/i.test(n)) : null;
@@ -1120,17 +1162,24 @@ async function repairBrokenReflowableBooks() {
       if (parsed.type !== 'reflowable' || !parsed.chapters?.length) continue;
       const contents = [];
       for (let i = 0; i < parsed.spineCount; i++) contents.push(await parsed.loadSpineChapter(i));
-      fs.writeFileSync(getContentFile(book.id), JSON.stringify(contents));
-      const first = parsed.chapters[0];
-      Object.assign(book, parsed.meta || {}, {
-        type: parsed.type,
-        chapters: parsed.chapters,
-        chapterCount: parsed.chapters.length,
-        coverFile: parsed.resolveCover?.() || parsed.coverFile || book.coverFile || null,
-        position: { ...(book.position || {}), chapterIndex: 0, spineIndex: first?.spineIndex ?? 0 }
-      });
+      const mobiPages = isMobi ? imageOnlyMobiPages(contents, book.id) : null;
+      if (mobiPages) {
+        applyMobiComicConversion(book, mobiPages);
+      } else {
+        fs.writeFileSync(getContentFile(book.id), JSON.stringify(contents));
+        const first = parsed.chapters[0];
+        Object.assign(book, parsed.meta || {}, {
+          type: parsed.type,
+          chapters: parsed.chapters,
+          chapterCount: parsed.chapters.length,
+          coverFile: parsed.resolveCover?.() || parsed.coverFile || book.coverFile || null,
+          position: { ...(book.position || {}), chapterIndex: 0, spineIndex: first?.spineIndex ?? 0 }
+        });
+      }
       db.save();
-      console.log(`[repair] 已恢复 0 章节书籍：${book.title || fileName}（${parsed.chapters.length} 章）`);
+      console.log(mobiPages
+        ? `[repair] 已恢复并升级图片型 MOBI：${book.title || fileName}（${mobiPages.length} 页）`
+        : `[repair] 已恢复 0 章节书籍：${book.title || fileName}（${parsed.chapters.length} 章）`);
     } catch (err) {
       console.warn(`[repair] 修复书籍 ${book.id} 失败：`, err?.message || err);
     }
