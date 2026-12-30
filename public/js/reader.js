@@ -1203,21 +1203,56 @@ export class Reader {
       img.style.transform = ''; img.style.transformOrigin = ''; img.style.transition = '';
       return;
     }
-    const maxX = Math.max(0, img.clientWidth * (z.scale - 1) / 2);
-    const maxY = Math.max(0, img.clientHeight * (z.scale - 1) / 2);
-    z.tx = clamp(z.tx, -maxX, maxX);
-    z.ty = clamp(z.ty, -maxY, maxY);
+    if (document.body.classList.contains('immersive') && $('pageClip')) {
+      const saved = img.style.transform;
+      img.style.transform = 'none';
+      const b = img.getBoundingClientRect(), c = $('pageClip').getBoundingClientRect();
+      img.style.transform = saved;
+      const dx = c.left + c.width / 2 - (b.left + b.width / 2);
+      const dy = c.top + c.height / 2 - (b.top + b.height / 2);
+      const extraX = Math.max(0, (b.width * z.scale - c.width) / 2);
+      const extraY = Math.max(0, (b.height * z.scale - c.height) / 2);
+      z.tx = clamp(z.tx, dx - extraX, dx + extraX);
+      z.ty = clamp(z.ty, dy - extraY, dy + extraY);
+    } else {
+      const maxX = Math.max(0, img.clientWidth * (z.scale - 1) / 2);
+      const maxY = Math.max(0, img.clientHeight * (z.scale - 1) / 2);
+      z.tx = clamp(z.tx, -maxX, maxX);
+      z.ty = clamp(z.ty, -maxY, maxY);
+    }
     img.style.transformOrigin = 'center center';
     img.style.transition = 'none';
     img.style.transform = `translate(${z.tx.toFixed(1)}px, ${z.ty.toFixed(1)}px) scale(${z.scale.toFixed(3)})`;
   }
+  _fitImmersiveImageCover() {
+    const img = document.querySelector('#chapterContent img'), clip = $('pageClip');
+    if (!img || !clip) return;
+    const saved = img.style.transform;
+    img.style.transform = 'none';
+    const b = img.getBoundingClientRect(), c = clip.getBoundingClientRect();
+    img.style.transform = saved;
+    const target = Math.min(5, Math.max(1, c.height / Math.max(1, b.height)));
+    this._imageImmersiveMinScale = target;
+    this._imageZoom = {
+      scale: target,
+      tx: c.left + c.width / 2 - (b.left + b.width / 2),
+      ty: c.top + c.height / 2 - (b.top + b.height / 2)
+    };
+    this._applyImageZoom();
+  }
   _endImagePinch(ratio) {
     const z = this._imageZoom || { scale: 1, tx: 0, ty: 0 };
-    if (z.scale <= 1.02) this._imageZoom = { scale: 1, tx: 0, ty: 0 };
+    if (document.body.classList.contains('immersive')) {
+      const minScale = this._imageImmersiveMinScale || 1;
+      if (z.scale < minScale) z.scale = minScale;
+      this._imageZoom = z;
+    } else if (z.scale <= 1.02) this._imageZoom = { scale: 1, tx: 0, ty: 0 };
     this._applyImageZoom();
     const el = $('pageFlash');
     if (el) {
-      el.textContent = this._imageZoom.scale > 1.001 ? `图片放大 ${Math.round(this._imageZoom.scale * 100)}%` : '已还原图片';
+      el.textContent = this._imageZoom.scale > 1.001
+        ? (document.body.classList.contains('immersive') ? `沉浸阅读 · 铺满屏幕 ${Math.round(this._imageZoom.scale * 100)}%` : `图片放大 ${Math.round(this._imageZoom.scale * 100)}%`)
+        : '已还原图片';
       el.classList.add('show');
       clearTimeout(this._flashTimer);
       this._flashTimer = setTimeout(() => el.classList.remove('show'), 900);
@@ -3624,12 +3659,7 @@ export class Reader {
     if (this.type === 'reflowable' && document.body.classList.contains('immersive') && this._isImageOnlyChapter()) {
       requestAnimationFrame(() => {
         if (!document.body.classList.contains('immersive') || !this._isImageOnlyChapter()) return;
-        const img = document.querySelector('#chapterContent img');
-        if (!img) return;
-        const clip = $('pageClip').getBoundingClientRect();
-        const target = Math.min(5, Math.max(1, clip.height / Math.max(1, img.clientHeight)));
-        this._imageZoom = { scale: target, tx: 0, ty: 0 };
-        this._applyImageZoom();
+        this._fitImmersiveImageCover();
       });
     }
     this.scheduleSave();
@@ -4754,13 +4784,12 @@ export class Reader {
     if (this.type === 'reflowable' && this._isImageOnlyChapter()) {
       clearTimeout(this._imageImmersiveTimer);
       this._imageImmersiveTimer = setTimeout(() => {
-        const img = document.querySelector('#chapterContent img');
-        if (!img) return;
         if (on) {
-          const clip = $('pageClip').getBoundingClientRect();
-          const target = Math.min(5, Math.max(1, clip.height / Math.max(1, img.clientHeight)));
-          this._imageZoom = { scale: target, tx: 0, ty: 0 };
-        } else this._imageZoom = { scale: 1, tx: 0, ty: 0 };
+          this._fitImmersiveImageCover();
+        } else {
+          this._imageImmersiveMinScale = 1;
+          this._imageZoom = { scale: 1, tx: 0, ty: 0 };
+        }
         this._applyImageZoom();
       }, 120);
     }
