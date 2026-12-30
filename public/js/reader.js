@@ -1198,12 +1198,14 @@ export class Reader {
     const img = document.querySelector('#chapterContent img');
     const z = this._imageZoom;
     if (!img || !z) return;
-    if (z.scale <= 1.001) {
+    const immersive = document.body.classList.contains('immersive');
+    if (z.scale < 1) z.scale = 1;
+    if (z.scale <= 1.001 && !immersive) {
       z.scale = 1; z.tx = 0; z.ty = 0;
       img.style.transform = ''; img.style.transformOrigin = ''; img.style.transition = '';
       return;
     }
-    if (document.body.classList.contains('immersive') && $('pageClip')) {
+    if (immersive && $('pageClip')) {
       const saved = img.style.transform;
       img.style.transform = 'none';
       const b = img.getBoundingClientRect(), c = $('pageClip').getBoundingClientRect();
@@ -1243,15 +1245,19 @@ export class Reader {
   _endImagePinch(ratio) {
     const z = this._imageZoom || { scale: 1, tx: 0, ty: 0 };
     if (document.body.classList.contains('immersive')) {
-      const minScale = this._imageImmersiveMinScale || 1;
-      if (z.scale < minScale) z.scale = minScale;
+      // 沉浸模式默认铺满高度，但允许用户主动捏合缩小查看整页；最小缩回 100%，不再强制锁在铺满比例。
+      if (z.scale < 1) z.scale = 1;
       this._imageZoom = z;
     } else if (z.scale <= 1.02) this._imageZoom = { scale: 1, tx: 0, ty: 0 };
     this._applyImageZoom();
     const el = $('pageFlash');
     if (el) {
+      const immersive = document.body.classList.contains('immersive');
+      const cover = this._imageImmersiveMinScale || 1;
       el.textContent = this._imageZoom.scale > 1.001
-        ? (document.body.classList.contains('immersive') ? `沉浸阅读 · 铺满屏幕 ${Math.round(this._imageZoom.scale * 100)}%` : `图片放大 ${Math.round(this._imageZoom.scale * 100)}%`)
+        ? (immersive && this._imageZoom.scale >= cover - 0.01
+          ? `沉浸阅读 · 铺满屏幕 ${Math.round(this._imageZoom.scale * 100)}%`
+          : `图片缩放 ${Math.round(this._imageZoom.scale * 100)}%`)
         : '已还原图片';
       el.classList.add('show');
       clearTimeout(this._flashTimer);
