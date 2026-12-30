@@ -888,11 +888,16 @@ export class Reader {
     };
     $('pdfRotateBtn').onclick = () => { this.rotation = (this.rotation + 90) % 360; this._pdfFit = true; this.renderPdfPageNow(); };
     $('pdfTrimBtn').onclick = () => { this.ctx.saveSettings?.({ pdfTrim: !this.settings.pdfTrim }); };
-    $('pdfOcrBtn').onclick = () => { void this.runPdfOcr(); };
-    $('ocrCloseBtn').onclick = () => { $('ocrModal').hidden = true; };
-    $('ocrModal').onclick = (e) => { if (e.target === $('ocrModal')) $('ocrModal').hidden = true; };
-    $('ocrCopyBtn').onclick = () => { void this._copyOcrResult(false); };
-    $('ocrCopyAndCloseBtn').onclick = () => { void this._copyOcrResult(true); };
+    $('pdfManualCropBtn').onclick = () => { void this.openPdfManualCrop(); };
+    $('pdfCropCloseBtn').onclick = () => { $('pdfCropModal').hidden = true; };
+    $('pdfCropCancelBtn').onclick = () => { $('pdfCropModal').hidden = true; };
+    $('pdfCropModal').onclick = (e) => { if (e.target === $('pdfCropModal')) $('pdfCropModal').hidden = true; };
+    for (const id of ['pdfCropLeft', 'pdfCropTop', 'pdfCropRight', 'pdfCropBottom']) $(id).oninput = () => this._updatePdfCropOverlay();
+    $('pdfCropResetBtn').onclick = () => {
+      for (const id of ['pdfCropLeft', 'pdfCropTop', 'pdfCropRight', 'pdfCropBottom']) $(id).value = '0';
+      this._updatePdfCropOverlay();
+    };
+    $('pdfCropApplyBtn').onclick = () => this._applyPdfCrop();
     $('pdfFlowBtn').onclick = () => { this.ctx.saveSettings?.({ pdfFlow: this.settings.pdfFlow === 'continuous' ? 'single' : 'continuous' }); };
 
     // 漫画控件
@@ -4485,8 +4490,8 @@ export class Reader {
         wrapper.dataset.loaded = '1';
         try {
           const canvas = document.createElement('canvas');
-          await renderPdfPage(this.pdfDoc, Number(wrapper.dataset.page), canvas, zoom, this.rotation, Boolean(this.settings.pdfTrim));
-          if (this.settings.pdfTrim && this._pdfFit) this._fitPdfCanvasToViewport(canvas, { maxWidth: availW });
+          await renderPdfPage(this.pdfDoc, Number(wrapper.dataset.page), canvas, zoom, this.rotation, Boolean(this.settings.pdfTrim), this.settings.pdfManualCrop || null);
+          if ((this.settings.pdfTrim || this._hasPdfManualCrop()) && this._pdfFit) this._fitPdfCanvasToViewport(canvas, { maxWidth: availW });
           wrapper.replaceChildren(canvas); wrapper.style.width = canvas.style.width; wrapper.style.height = canvas.style.height; wrapper.style.minHeight = '0';
         } catch (err) {
           wrapper.dataset.loaded = ''; wrapper.textContent = '本页渲染失败，滚动后重试';
@@ -4554,13 +4559,13 @@ export class Reader {
       $('pdfZoomVal').textContent = `${Math.round(zoom * 100)}%`;
       if (showSecond) {
         await Promise.all([
-          renderPdfPage(this.pdfDoc, this.page, c1, zoom, this.rotation, Boolean(this.settings.pdfTrim)),
-          renderPdfPage(this.pdfDoc, this.page + 1, c2, zoom, this.rotation, Boolean(this.settings.pdfTrim))
+          renderPdfPage(this.pdfDoc, this.page, c1, zoom, this.rotation, Boolean(this.settings.pdfTrim), this.settings.pdfManualCrop || null),
+          renderPdfPage(this.pdfDoc, this.page + 1, c2, zoom, this.rotation, Boolean(this.settings.pdfTrim), this.settings.pdfManualCrop || null)
         ]);
       } else {
-        await renderPdfPage(this.pdfDoc, this.page, c1, zoom, this.rotation, Boolean(this.settings.pdfTrim));
+        await renderPdfPage(this.pdfDoc, this.page, c1, zoom, this.rotation, Boolean(this.settings.pdfTrim), this.settings.pdfManualCrop || null);
       }
-      if (this.settings.pdfTrim && this._pdfFit) {
+      if ((this.settings.pdfTrim || this._hasPdfManualCrop()) && this._pdfFit) {
         const maxWidth = Math.max(120, ($('pdfScroll').clientWidth - (showSecond ? 28 : 20)) / (showSecond ? 2 : 1));
         const maxHeight = Math.max(200, $('pdfScroll').clientHeight - 12);
         for (const cv of showSecond ? [c1, c2] : [c1]) this._fitPdfCanvasToViewport(cv, { maxWidth, maxHeight });
@@ -4574,6 +4579,42 @@ export class Reader {
     } catch (err) { this.ctx.toast(`PDF 渲染失败：${err.message}`, true); }
     finally { this.pdfRendering = false; }
   }
+  _hasPdfManualCrop() {
+    const c = this.settings?.pdfManualCrop;
+    return !!(c && (Number(c.left) || Number(c.top) || Number(c.right) || Number(c.bottom)));
+  }
+  async openPdfManualCrop() {
+    if (this.type !== 'pdf' || !this.pdfDoc) return;
+    try {
+      const preview = document.createElement('canvas');
+      await renderPdfPage(this.pdfDoc, this.page, preview, this.zoom, this.rotation, Boolean(this.settings.pdfTrim), null);
+      $('pdfCropImage').src = preview.toDataURL('image/jpeg', 0.9);
+      const c = this.settings.pdfManualCrop || {};
+      for (const [id, key] of [['pdfCropLeft', 'left'], ['pdfCropTop', 'top'], ['pdfCropRight', 'right'], ['pdfCropBottom', 'bottom']]) {
+        $(id).value = String(Math.max(0, Math.min(45, Number(c[key]) || 0)));
+      }
+      this._updatePdfCropOverlay();
+      $('pdfCropModal').hidden = false;
+    } catch (err) { this.ctx.toast?.(`无法打开裁剪预览：${err.message}`, true); }
+  }
+  _updatePdfCropOverlay() {
+    const get = id => Math.max(0, Math.min(45, Number($(id).value) || 0));
+    const left = get('pdfCropLeft'), top = get('pdfCropTop'), right = get('pdfCropRight'), bottom = get('pdfCropBottom');
+    $('pdfCropLeftVal').textContent = `${left}%`;
+    $('pdfCropTopVal').textContent = `${top}%`;
+    $('pdfCropRightVal').textContent = `${right}%`;
+    $('pdfCropBottomVal').textContent = `${bottom}%`;
+    const sel = $('pdfCropSelection');
+    sel.style.left = `${left}%`; sel.style.top = `${top}%`;
+    sel.style.width = `${100 - left - right}%`; sel.style.height = `${100 - top - bottom}%`;
+  }
+  _applyPdfCrop() {
+    const val = id => Math.max(0, Math.min(45, Number($(id).value) || 0));
+    const crop = { left: val('pdfCropLeft'), top: val('pdfCropTop'), right: val('pdfCropRight'), bottom: val('pdfCropBottom') };
+    $('pdfCropModal').hidden = true;
+    this.ctx.saveSettings?.({ pdfManualCrop: crop });
+    this.ctx.toast?.('手动裁剪已应用');
+  }
   _fitPdfCanvasToViewport(canvas, { maxWidth, maxHeight = 0 }) {
     const w = parseFloat(canvas.style.width), h = parseFloat(canvas.style.height);
     if (!(w > 0) || !(h > 0)) return;
@@ -4583,52 +4624,6 @@ export class Reader {
     canvas.style.width = `${Math.floor(w * scale)}px`;
     canvas.style.height = `${Math.floor(h * scale)}px`;
   }
-  async runPdfOcr() {
-    if (this.type !== 'pdf' || this._ocrBusy) return;
-    const page = this.page;
-    const canvas = document.getElementById('pdfCanvas');
-    if (!canvas || !canvas.width) { this.ctx.toast?.('当前页面尚未渲染完成，请稍后再试', true); return; }
-    const key = `${this.bookId}:${page}`;
-    this._ocrCache = this._ocrCache || new Map();
-    let text = this._ocrCache.get(key);
-    const btn = document.getElementById('pdfOcrBtn');
-    if (!text) {
-      this._ocrBusy = true;
-      if (btn) { btn.disabled = true; btn.textContent = '识别中…'; }
-      try {
-        const native = await import('/js/mobile/native.js');
-        if (!native.getNative?.()) throw new Error('离线 OCR 目前仅在 Android 安装版提供');
-        const result = await native.nativeRecognizeText(canvas.toDataURL('image/jpeg', 0.92));
-        text = String(result?.text || '').trim();
-        if (text) this._ocrCache.set(key, text);
-      } catch (err) {
-        this.ctx.toast?.(`OCR 失败：${err.message}`, true);
-        return;
-      } finally {
-        this._ocrBusy = false;
-        if (btn) { btn.disabled = false; btn.textContent = 'OCR'; }
-      }
-    }
-    if (!text) { this.ctx.toast?.('未识别到文字，可尝试放大页面或旋转后再试', true); return; }
-    $('ocrTitle').textContent = `识别文字 · 第 ${page} 页`;
-    $('ocrHint').textContent = '文字由本机离线模型识别，可长按选择或复制；排版与标点可能存在少量误差。';
-    $('ocrResultText').value = text;
-    $('ocrModal').hidden = false;
-  }
-  async _copyOcrResult(closeAfter = false) {
-    const text = $('ocrResultText')?.value || '';
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const area = $('ocrResultText');
-      area.focus(); area.select();
-      try { document.execCommand('copy'); } catch { /* ignore */ }
-    }
-    if (closeAfter) $('ocrModal').hidden = true;
-    this.ctx.toast?.(closeAfter ? '已复制识别文字并关闭' : '已复制识别文字');
-  }
-
   // ---------- 沉浸 / 自动滚屏 ----------
   toggleImmersive() {
     const on = document.body.classList.toggle('immersive');

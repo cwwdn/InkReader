@@ -352,7 +352,7 @@
           <button class="icon-btn" id="pdfFitBtn" title="适应宽度">适宽</button>
           <button class="icon-btn" id="pdfFlowBtn" title="切换单页 / 纵向连续滚动">连续</button>
           <button class="icon-btn" id="pdfTrimBtn" title="裁剪扫描页白边">裁白边</button>
-          <button class="icon-btn" id="pdfOcrBtn" title="离线识别当前页文字">OCR</button>
+          <button class="icon-btn" id="pdfManualCropBtn" title="手动调整 PDF 保留区域">手动裁剪</button>
           <button class="icon-btn" id="pdfRotateBtn" title="旋转">↻</button>
         </div>
         <div class="pdf-scroll" id="pdfScroll">
@@ -546,18 +546,6 @@
     </div>
   </div>
 
-  <!-- 扫描页离线 OCR 结果 -->
-  <div class="modal-overlay" id="ocrModal" hidden>
-    <div class="modal modal-note">
-      <div class="modal-header"><h3 id="ocrTitle">识别文字</h3><button class="icon-btn" id="ocrCloseBtn">×</button></div>
-      <p class="data-desc" id="ocrHint">文字由本机离线模型识别，可长按选择或复制；排版与标点可能存在少量误差。</p>
-      <textarea id="ocrResultText" class="ocr-result" readonly spellcheck="false"></textarea>
-      <div class="modal-actions">
-        <button class="btn btn-ghost" id="ocrCopyBtn">复制全文</button>
-        <button class="btn btn-primary" id="ocrCopyAndCloseBtn">复制并关闭</button>
-      </div>
-    </div>
-  </div>
 
   <!-- 通用确认弹窗 -->
   <div class="modal-overlay" id="confirmModal" hidden>
@@ -611,6 +599,26 @@
   </div>
 
   <!-- 数据、备份与桌面设置 -->
+  <div class="modal-overlay" id="pdfCropModal" hidden>
+    <div class="modal pdf-crop-modal">
+      <div class="modal-header"><h3>手动裁剪</h3><button class="icon-btn" id="pdfCropCloseBtn">×</button></div>
+      <p class="data-desc">调整四边要裁掉的比例，虚线框内为保留区域；裁剪设置会应用到这本 PDF。</p>
+      <div class="pdf-crop-stage"><div class="pdf-crop-frame" id="pdfCropFrame"><img id="pdfCropImage" alt="当前 PDF 页预览" /><div class="pdf-crop-selection" id="pdfCropSelection"></div></div></div>
+      <div class="pdf-crop-controls">
+        <label>左边裁掉 <b id="pdfCropLeftVal">0%</b><input type="range" id="pdfCropLeft" min="0" max="45" step="1" value="0" /></label>
+        <label>上边裁掉 <b id="pdfCropTopVal">0%</b><input type="range" id="pdfCropTop" min="0" max="45" step="1" value="0" /></label>
+        <label>右边裁掉 <b id="pdfCropRightVal">0%</b><input type="range" id="pdfCropRight" min="0" max="45" step="1" value="0" /></label>
+        <label>下边裁掉 <b id="pdfCropBottomVal">0%</b><input type="range" id="pdfCropBottom" min="0" max="45" step="1" value="0" /></label>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="pdfCropResetBtn">重置</button>
+        <button class="btn btn-ghost" id="pdfCropCancelBtn">取消</button>
+        <button class="btn btn-primary" id="pdfCropApplyBtn">应用裁剪</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 数据与备份 -->
   <div class="modal-overlay" id="dataModal" hidden>
     <div class="modal modal-data">
       <div class="modal-header"><h3>数据与备份</h3><button class="icon-btn" id="dataModalCloseBtn">×</button></div>

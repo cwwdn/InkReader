@@ -6,9 +6,6 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -34,11 +31,6 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import com.google.mlkit.vision.common.InputImage;
-import com.google.mlkit.vision.text.Text;
-import com.google.mlkit.vision.text.TextRecognition;
-import com.google.mlkit.vision.text.TextRecognizer;
-import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -665,52 +657,6 @@ public class InkNativePlugin extends Plugin {
     public void setSelectionMenuSuppressed(PluginCall call) {
         MainActivity.selectionMenuSuppressed = Boolean.TRUE.equals(call.getBoolean("suppressed", false));
         call.resolve();
-    }
-
-    /** 使用随 APK 打包的 ML Kit 中文模型离线识别当前扫描页，不联网、不依赖 Google Play 服务。 */
-    @PluginMethod
-    public void recognizeText(PluginCall call) {
-        String encoded = call.getString("imageBase64", "");
-        if (encoded == null || encoded.isEmpty()) { call.reject("缺少待识别的页面图像"); return; }
-        Bitmap bitmap = null;
-        try {
-            if (encoded.contains(",")) encoded = encoded.substring(encoded.indexOf(',') + 1);
-            byte[] bytes = Base64.decode(encoded, Base64.DEFAULT);
-            bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-            if (bitmap == null) { call.reject("页面图像解码失败"); return; }
-            final Bitmap pageBitmap = bitmap;
-            TextRecognizer recognizer = TextRecognition.getClient(new ChineseTextRecognizerOptions.Builder().build());
-            recognizer.process(InputImage.fromBitmap(pageBitmap, 0))
-                .addOnSuccessListener(result -> {
-                    try {
-                        org.json.JSONArray lines = new org.json.JSONArray();
-                        for (Text.TextBlock block : result.getTextBlocks()) {
-                            for (Text.Line line : block.getLines()) {
-                                Rect box = line.getBoundingBox();
-                                JSObject item = new JSObject();
-                                item.put("text", line.getText());
-                                if (box != null) {
-                                    item.put("left", box.left); item.put("top", box.top);
-                                    item.put("right", box.right); item.put("bottom", box.bottom);
-                                }
-                                lines.put(item);
-                            }
-                        }
-                        JSObject ret = new JSObject();
-                        ret.put("text", result.getText());
-                        ret.put("lines", lines);
-                        call.resolve(ret);
-                    } catch (Exception e) { call.reject("OCR 结果解析失败：" + msg(e)); }
-                    finally { recognizer.close(); pageBitmap.recycle(); }
-                })
-                .addOnFailureListener(e -> {
-                    recognizer.close(); pageBitmap.recycle();
-                    call.reject("OCR 识别失败：" + msg(e));
-                });
-        } catch (Exception e) {
-            if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
-            call.reject("OCR 启动失败：" + msg(e));
-        }
     }
 
     @Override

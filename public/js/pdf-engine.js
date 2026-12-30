@@ -12,7 +12,15 @@ export async function openPdf(url) {
   }).promise;
 }
 
-export async function renderPdfPage(doc, pageNumber, canvas, scale = 1.2, rotation = 0, trim = false) {
+function cropCanvas(canvas, sx, sy, cw, ch, dpr) {
+  const out = document.createElement('canvas'); out.width = cw; out.height = ch;
+  out.getContext('2d').drawImage(canvas, sx, sy, cw, ch, 0, 0, cw, ch);
+  canvas.width = cw; canvas.height = ch;
+  canvas.style.width = `${Math.floor(cw / dpr)}px`; canvas.style.height = `${Math.floor(ch / dpr)}px`;
+  canvas.getContext('2d').drawImage(out, 0, 0);
+}
+
+export async function renderPdfPage(doc, pageNumber, canvas, scale = 1.2, rotation = 0, trim = false, manualCrop = null) {
   const page = await doc.getPage(pageNumber);
   let viewport = page.getViewport({ scale, rotation });
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -23,6 +31,7 @@ export async function renderPdfPage(doc, pageNumber, canvas, scale = 1.2, rotati
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   await page.render({ canvasContext: ctx, viewport }).promise;
+  let result = null;
   if (trim) {
     try {
       const w = canvas.width, h = canvas.height;
@@ -82,16 +91,25 @@ export async function renderPdfPage(doc, pageNumber, canvas, scale = 1.2, rotati
         if (!best || area < best.area) best = { x0, y0, cw, ch, area };
       }
       if (best) {
-        const out = document.createElement('canvas'); out.width = best.cw; out.height = best.ch;
-        out.getContext('2d').drawImage(canvas, best.x0, best.y0, best.cw, best.ch, 0, 0, best.cw, best.ch);
-        canvas.width = best.cw; canvas.height = best.ch;
-        canvas.style.width = `${Math.floor(best.cw / dpr)}px`; canvas.style.height = `${Math.floor(best.ch / dpr)}px`;
-        canvas.getContext('2d').drawImage(out, 0, 0);
-        return { width: best.cw / dpr, height: best.ch / dpr, trimmed: true };
+        cropCanvas(canvas, best.x0, best.y0, best.cw, best.ch, dpr);
+        result = { width: best.cw / dpr, height: best.ch / dpr, trimmed: true };
       }
     } catch (err) { console.warn('[pdf] 裁白边失败，保留整页', err); }
   }
-  return { width: viewport.width, height: viewport.height };
+  if (manualCrop) {
+    const p = (v) => Math.max(0, Math.min(45, Number(v) || 0)) / 100;
+    const left = p(manualCrop.left), right = p(manualCrop.right), top = p(manualCrop.top), bottom = p(manualCrop.bottom);
+    if (left + right < 0.9 && top + bottom < 0.9 && (left || right || top || bottom)) {
+      const sx = Math.round(canvas.width * left), sy = Math.round(canvas.height * top);
+      const cw = Math.max(1, Math.min(canvas.width - sx, Math.round(canvas.width * (1 - left - right))));
+      const ch = Math.max(1, Math.min(canvas.height - sy, Math.round(canvas.height * (1 - top - bottom))));
+      if (cw < canvas.width || ch < canvas.height) {
+        cropCanvas(canvas, sx, sy, cw, ch, dpr);
+        result = { width: cw / dpr, height: ch / dpr, trimmed: true };
+      }
+    }
+  }
+  return result || { width: viewport.width, height: viewport.height };
 }
 
 export async function fitWidthScale(doc, pageNumber, containerWidth, rotation = 0) {
