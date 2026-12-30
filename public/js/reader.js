@@ -4481,6 +4481,7 @@ export class Reader {
         try {
           const canvas = document.createElement('canvas');
           await renderPdfPage(this.pdfDoc, Number(wrapper.dataset.page), canvas, zoom, this.rotation, Boolean(this.settings.pdfTrim));
+          if (this.settings.pdfTrim && this._pdfFit) this._fitPdfCanvasToViewport(canvas, { maxWidth: availW });
           wrapper.replaceChildren(canvas); wrapper.style.width = canvas.style.width; wrapper.style.height = canvas.style.height; wrapper.style.minHeight = '0';
         } catch (err) {
           wrapper.dataset.loaded = ''; wrapper.textContent = '本页渲染失败，滚动后重试';
@@ -4554,6 +4555,11 @@ export class Reader {
       } else {
         await renderPdfPage(this.pdfDoc, this.page, c1, zoom, this.rotation, Boolean(this.settings.pdfTrim));
       }
+      if (this.settings.pdfTrim && this._pdfFit) {
+        const maxWidth = Math.max(120, ($('pdfScroll').clientWidth - (showSecond ? 28 : 20)) / (showSecond ? 2 : 1));
+        const maxHeight = Math.max(200, $('pdfScroll').clientHeight - 12);
+        for (const cv of showSecond ? [c1, c2] : [c1]) this._fitPdfCanvasToViewport(cv, { maxWidth, maxHeight });
+      }
       $('pdfPageInput').value = this.page;
       // 预抓取后续页面对象，翻页与缩放时少一次等待
       const nextPageNo = this.page + (showSecond ? 2 : 1);
@@ -4562,6 +4568,15 @@ export class Reader {
       }
     } catch (err) { this.ctx.toast(`PDF 渲染失败：${err.message}`, true); }
     finally { this.pdfRendering = false; }
+  }
+  _fitPdfCanvasToViewport(canvas, { maxWidth, maxHeight = 0 }) {
+    const w = parseFloat(canvas.style.width), h = parseFloat(canvas.style.height);
+    if (!(w > 0) || !(h > 0)) return;
+    let scale = maxWidth / w;
+    if (maxHeight > 0) scale = Math.min(scale, maxHeight / h);
+    if (!(scale > 0) || !Number.isFinite(scale) || Math.abs(scale - 1) < 0.01) return;
+    canvas.style.width = `${Math.floor(w * scale)}px`;
+    canvas.style.height = `${Math.floor(h * scale)}px`;
   }
 
   // ---------- 沉浸 / 自动滚屏 ----------
