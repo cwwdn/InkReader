@@ -38,7 +38,8 @@ copyDir(path.join(MOBILE_DIR, 'src'), WWW);
 const NM = path.join(ROOT, 'node_modules');
 
 // PDF.js 浏览器构建 + 资源
-const pdfBuild = path.join(NM, 'pdfjs-dist', 'build');
+// 使用 legacy 构建：Android WebView 版本较旧，缺少新版 pdf.js 依赖的 URL.parse 等 API。
+const pdfBuild = path.join(NM, 'pdfjs-dist', 'legacy', 'build');
 for (const name of ['pdf.mjs', 'pdf.worker.min.mjs']) {
   copyFile(path.join(pdfBuild, name), path.join(WWW, 'vendor', 'pdfjs', name));
 }

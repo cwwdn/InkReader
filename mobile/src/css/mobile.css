@@ -116,13 +116,13 @@ button, a, input, select, textarea { touch-action: manipulation; }
   .pager-arrow, .turn-hint { display: none !important; }
 
   /* PDF / 漫画工具栏 */
-  .pdf-toolbar { height: 40px; padding: 0 6px; gap: 4px; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
-  .pdf-toolbar::-webkit-scrollbar { display: none; }
-  .pdf-toolbar .icon-btn { width: 30px; height: 30px; flex: 0 0 auto; }
+  .pdf-toolbar { height: auto; min-height: 40px; padding: 4px 6px; gap: 4px; justify-content: center; flex-wrap: wrap; overflow: visible; }
+  .pdf-toolbar .icon-btn { width: 32px; height: 30px; flex: 0 0 auto; }
   .pdf-toolbar .toolbar-divider { margin: 0 2px; flex: 0 0 auto; }
   .pdf-toolbar input[type="number"] { width: 44px; flex: 0 0 auto; height: 30px; padding: 2px; }
-  #pdfFitBtn { padding: 0 8px; white-space: nowrap; flex: 0 0 auto; }
-  #pdfZoomVal { min-width: 42px; text-align: center; flex: 0 0 auto; }
+  #pdfFitBtn, #pdfFlowBtn, #pdfTrimBtn { width: auto; min-width: 46px; padding: 0 8px; white-space: nowrap; flex: 0 0 auto; font-size: 11px; }
+  #pdfZoomVal { min-width: 38px; text-align: center; flex: 0 0 auto; }
+  #pdfPageTotal { white-space: nowrap; flex: 0 0 auto; }
   .pdf-scroll { padding: 10px 6px calc(14px + env(safe-area-inset-bottom, 0px)); }
   .comic-toolbar { gap: 8px; padding: 0 8px env(safe-area-inset-bottom, 0px); min-height: 44px; height: auto; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; }
   .comic-toolbar::-webkit-scrollbar { display: none; }
