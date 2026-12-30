@@ -1092,7 +1092,7 @@ app.use((err, req, res, next) => {
 
 export function startServer({ port = Number(process.env.PORT || 3000), dataDir } = {}) {
   initDb(dataDir);
-  return new Promise((resolve, reject) => {
+  return repairBrokenReflowableBooks().then(() => new Promise((resolve, reject) => {
     const server = app.listen(port, '127.0.0.1', () => {
       const actualPort = server.address().port;
       console.log(`\n  电子书阅读器已启动: http://localhost:${actualPort}`);
@@ -1101,7 +1101,40 @@ export function startServer({ port = Number(process.env.PORT || 3000), dataDir }
       resolve({ server, port: actualPort });
     });
     server.on('error', reject);
-  });
+  }));
+}
+
+/** 修复旧版解析器留下的“0 章节”记录：从已落盘的 source 原文件重新解析，不触碰阅读进度和笔记。 */
+async function repairBrokenReflowableBooks() {
+  for (const book of db.books) {
+    if (book?.type !== 'reflowable' || (Array.isArray(book.chapters) && book.chapters.length)) continue;
+    try {
+      const dir = getBookDir(book.id);
+      const stored = fs.existsSync(dir) ? fs.readdirSync(dir).find(n => /^source\.[^.]+$/i.test(n)) : null;
+      if (!stored) continue;
+      const storedPath = path.join(dir, stored);
+      const assetsDir = getAssetsDir(book.id);
+      ensureDir(assetsDir);
+      const fileName = book.fileName || stored.replace(/^source/, 'book');
+      const parsed = await parseBook(storedPath, { bookId: book.id, assetsDir, filePath: storedPath, originalName: fileName });
+      if (parsed.type !== 'reflowable' || !parsed.chapters?.length) continue;
+      const contents = [];
+      for (let i = 0; i < parsed.spineCount; i++) contents.push(await parsed.loadSpineChapter(i));
+      fs.writeFileSync(getContentFile(book.id), JSON.stringify(contents));
+      const first = parsed.chapters[0];
+      Object.assign(book, parsed.meta || {}, {
+        type: parsed.type,
+        chapters: parsed.chapters,
+        chapterCount: parsed.chapters.length,
+        coverFile: parsed.resolveCover?.() || parsed.coverFile || book.coverFile || null,
+        position: { ...(book.position || {}), chapterIndex: 0, spineIndex: first?.spineIndex ?? 0 }
+      });
+      db.save();
+      console.log(`[repair] 已恢复 0 章节书籍：${book.title || fileName}（${parsed.chapters.length} 章）`);
+    } catch (err) {
+      console.warn(`[repair] 修复书籍 ${book.id} 失败：`, err?.message || err);
+    }
+  }
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
