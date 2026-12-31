@@ -10,7 +10,8 @@
     "dev": "node --watch server.js",
     "samples": "node scripts/generate-samples.js",
     "electron": "electron .",
-    "build:exe": "electron-builder --win portable nsis --x64"
+    "build:exe": "node scripts/patch-portable-nsis.mjs && electron-builder --win portable nsis --x64",
+    "build:portable": "node scripts/patch-portable-nsis.mjs && electron-builder --win portable --x64"
   },
   "dependencies": {
     "@lingo-reader/epub-parser": "^0.4.7",
@@ -53,6 +54,7 @@
       "!scripts/**/*",
       "!**/*.map"
     ],
+    "electronLanguages": ["zh-CN", "en-US"],
     "win": {
       "target": [
         { "target": "portable", "arch": ["x64"] },
@@ -60,7 +62,8 @@
       ]
     },
     "portable": {
-      "artifactName": "InkReader-${version}-Portable.exe"
+      "artifactName": "InkReader-${version}-Portable.exe",
+      "unpackDirName": "InkReader-1.0.0"
     },
     "nsis": {
       "oneClick": false,
