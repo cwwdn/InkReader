@@ -146,25 +146,33 @@ function windowOf(event) {
 }
 
 function registerIpc() {
-  ipcMain.handle('dialog:pick-directory', async (event) => {
+  ipcMain.handle('dialog:pick-directory', async (event, defaultPath) => {
     const parent = windowOf(event) || mainWindow;
-    const res = await dialog.showOpenDialog(parent, {
+    const opts = {
       title: '选择电子书目录',
       properties: ['openDirectory']
-    });
+    };
+    try {
+      if (typeof defaultPath === 'string' && defaultPath && fs.statSync(defaultPath).isDirectory()) opts.defaultPath = defaultPath;
+    } catch (_) { /* 无效起始目录时保持系统默认 */ }
+    const res = await dialog.showOpenDialog(parent, opts);
     return res.canceled ? null : res.filePaths[0];
   });
 
-  ipcMain.handle('dialog:pick-files', async (event) => {
+  ipcMain.handle('dialog:pick-files', async (event, defaultPath) => {
     const parent = windowOf(event) || mainWindow;
-    const res = await dialog.showOpenDialog(parent, {
+    const opts = {
       title: '选择电子书文件',
       properties: ['openFile', 'multiSelections'],
       filters: [{
         name: '电子书',
         extensions: ['epub', 'pdf', 'mobi', 'azw', 'azw3', 'txt', 'md', 'fb2', 'zip', 'cbz', 'cbr', 'html', 'htm']
       }]
-    });
+    };
+    try {
+      if (typeof defaultPath === 'string' && defaultPath && fs.statSync(defaultPath).isDirectory()) opts.defaultPath = defaultPath;
+    } catch (_) { /* 无效起始目录时保持系统默认 */ }
+    const res = await dialog.showOpenDialog(parent, opts);
     return res.canceled ? [] : res.filePaths;
   });
 

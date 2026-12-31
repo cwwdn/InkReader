@@ -744,16 +744,17 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" width="42" height="42"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
         <p>拖放文件到这里，或 <button class="link-btn" id="chooseFilesBtn">点击选择文件</button></p>
         <p id="nativePickRow" hidden style="margin-top:12px">
-          <button class="btn btn-ghost btn-sm" id="nativeFilesBtn">浏览本机文件…</button>
-          <button class="btn btn-ghost btn-sm" id="nativeDirBtn">浏览本机目录…</button>
+          <button class="btn btn-ghost btn-sm" id="nativeFilesBtn" type="button">选择文件（可多选）…</button>
+          <button class="btn btn-ghost btn-sm" id="nativeDirBtn" type="button">选择文件夹…</button>
         </p>
-        <small>可一次导入多本，支持 EPUB / PDF / MOBI / AZW3 / TXT / FB2 / CBZ / CBR / MD / HTML</small>
+        <small>可一次导入多本，逐本显示进度、可随时取消；支持 EPUB / PDF / MOBI / AZW3 / TXT / FB2 / CBZ / CBR / MD / HTML</small>
       </div>
       <div class="dir-import">
-        <label for="dirPathInput">或从本机目录批量导入</label>
+        <label for="dirPathInput">或粘贴本机文件夹路径</label>
         <div class="dir-row">
           <input id="dirPathInput" type="text" placeholder="例如 D:\Books" />
-          <button class="btn btn-ghost" id="dirImportBtn">扫描导入</button>
+          <button class="btn btn-ghost" id="dirBrowseBtn" type="button">选择文件夹…</button>
+          <button class="btn btn-ghost" id="dirImportBtn" type="button">扫描导入</button>
         </div>
       </div>
       <div class="import-progress" id="importProgress" hidden>
@@ -771,6 +772,26 @@
 
   <!-- 全局拖放遮罩 -->
   <div class="global-drop" id="globalDrop" hidden><div>松开鼠标即可导入电子书</div></div>
+
+  <!-- 本机文件夹浏览器：逐级点进文件夹后整体导入 -->
+  <div class="modal-overlay" id="dirBrowserModal" hidden>
+    <div class="modal modal-dir-browser">
+      <div class="modal-header"><h3>选择文件夹</h3><button class="icon-btn" id="dirBrowserClose" type="button">×</button></div>
+      <div class="dir-browser-top">
+        <button class="btn btn-ghost btn-sm" id="dirBrowserUp" type="button">↑ 上一级</button>
+        <span class="dir-browser-path" id="dirBrowserPath">此电脑</span>
+      </div>
+      <div class="dir-browser-crumbs" id="dirBrowserCrumbs"></div>
+      <div class="dir-browser-list" id="dirBrowserList"></div>
+      <div class="dir-browser-foot">
+        <span class="db-hint">点击文件夹进入；导入会包含其中的子文件夹</span>
+        <span class="db-actions">
+          <button class="btn btn-ghost" id="dirBrowserCancel" type="button">取消</button>
+          <button class="btn btn-primary" id="dirBrowserImport" type="button" disabled>导入此文件夹</button>
+        </span>
+      </div>
+    </div>
+  </div>
 
   <!-- 打开书籍：拿起并翻开 -->
   <div class="book-open-overlay" id="bookOpenOverlay" hidden aria-hidden="true">

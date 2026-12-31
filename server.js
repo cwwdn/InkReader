@@ -1,6 +1,7 @@
 import express from 'express';
 import multer from 'multer';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -59,8 +60,15 @@ function getContentFile(id) {
 function getSearchFile(id) {
   return path.join(getBookDir(id), 'search.json');
 }
+/** 流式计算文件哈希：大文件导入时不再整份读进内存、也不会长时间卡住事件循环。 */
 function sha256File(file) {
-  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(file);
+    stream.on('data', chunk => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex')));
+    stream.on('error', reject);
+  });
 }
 function readContent(id) {
   const file = getContentFile(id);
@@ -158,19 +166,23 @@ async function importBookFile(sourcePath, originalName) {
   if (!isSupported(fileName)) {
     throw new Error(`不支持的格式：${path.extname(fileName) || fileName}`);
   }
-  const sourceSize = fs.statSync(sourcePath).size;
-  const fileHash = sha256File(sourcePath);
-  const existing = db.books.find(b => {
-    if (b.fileHash) return b.fileHash === fileHash;
-    if (b.fileSize !== sourceSize) return false;
-    try {
-      const dir = getBookDir(b.id);
-      const stored = fs.readdirSync(dir).find(n => /^source\.[^.]+$/i.test(n));
-      if (!stored) return false;
-      b.fileHash = sha256File(path.join(dir, stored));
-      return b.fileHash === fileHash;
-    } catch { return false; }
-  });
+  const sourceSize = (await fs.promises.stat(sourcePath)).size;
+  const fileHash = await sha256File(sourcePath);
+  let existing = db.books.find(b => b.fileHash === fileHash) || null;
+  if (!existing) {
+    // 兼容旧记录：早期版本没有保存 fileHash，按同尺寸逐个补算（异步，不阻塞事件循环）
+    for (const b of db.books) {
+      if (b.fileHash || b.fileSize !== sourceSize) continue;
+      try {
+        const dir = getBookDir(b.id);
+        const stored = fs.readdirSync(dir).find(n => /^source\.[^.]+$/i.test(n));
+        if (!stored) continue;
+        const storedHash = await sha256File(path.join(dir, stored));
+        b.fileHash = storedHash;
+        if (storedHash === fileHash) { existing = b; break; }
+      } catch { /* 旧记录缺少源文件时忽略 */ }
+    }
+  }
   if (existing) return { book: existing, skipped: true };
 
   const id = newId();
@@ -180,7 +192,7 @@ async function importBookFile(sourcePath, originalName) {
 
   const ext = path.extname(fileName);
   const storedPath = path.join(bookDir, `source${ext}`);
-  fs.copyFileSync(sourcePath, storedPath);
+  await fs.promises.copyFile(sourcePath, storedPath);
 
   let parsed;
   try {
@@ -238,18 +250,121 @@ async function importBookFile(sourcePath, originalName) {
   return { book, skipped: false };
 }
 
-function scanDirectory(dir, recursive = true, results = []) {
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (entry.name.startsWith('.')) continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (recursive) scanDirectory(full, recursive, results);
-    } else if (entry.isFile() && isSupported(entry.name)) {
-      results.push(full);
+const SKIP_SCAN_DIRS = new Set(['$recycle.bin', 'system volume information', 'node_modules', '__pycache__']);
+
+/**
+ * 递归收集可导入的电子书。相比逐文件 import，这一步只做目录枚举、不解析内容，
+ * 因此前端可以先拿到完整清单，再逐本导入并显示进度（大批量不会"没反应"）。
+ * 单个子目录不可读（权限/被占用）只记录错误，不影响其余目录。
+ */
+async function scanBookFiles(dir, recursive = true) {
+  const files = [];
+  const errors = [];
+  const visited = new Set();
+  async function walk(current) {
+    let real = current;
+    try { real = await fs.promises.realpath(current); } catch { /* 保持原路径 */ }
+    if (visited.has(real)) return; // 目录符号链接/junction 成环保护
+    visited.add(real);
+    let entries;
+    try { entries = await fs.promises.readdir(current, { withFileTypes: true }); }
+    catch (err) { errors.push({ path: current, error: err.message }); return; }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || SKIP_SCAN_DIRS.has(entry.name.toLowerCase())) continue;
+      const full = path.join(current, entry.name);
+      let isDir = entry.isDirectory();
+      let isFile = entry.isFile();
+      if (!isDir && !isFile && entry.isSymbolicLink()) {
+        try {
+          const st = await fs.promises.stat(full);
+          isDir = st.isDirectory();
+          isFile = st.isFile();
+        } catch { continue; }
+      }
+      if (isDir) {
+        if (recursive) await walk(full);
+        continue;
+      }
+      if (!isFile || !isSupported(entry.name)) continue;
+      let size = null;
+      try { size = (await fs.promises.stat(full)).size; } catch { /* 大小仅用于展示 */ }
+      files.push({ path: full, name: entry.name, relPath: path.relative(dir, full), size });
     }
   }
-  return results;
+  await walk(dir);
+  files.sort((a, b) => a.relPath.localeCompare(b.relPath, 'zh-CN', { numeric: true }));
+  return { files, errors };
+}
+
+function isDirectorySafe(p) {
+  try { return fs.statSync(p).isDirectory(); } catch { return false; }
+}
+
+/**
+ * 把「文件夹 / 文件路径」展开成待导入清单。
+ * - dir: 扫描该目录（recursive 默认 true）
+ * - paths: 文件直接收录；目录递归展开（拖入文件夹也能用）
+ */
+async function collectImportPlan({ dir, paths, recursive = true } = {}) {
+  const files = [];
+  const skipped = [];
+  const errors = [];
+  const seen = new Set();
+  const addFound = (found, baseDir) => {
+    for (const f of found) {
+      const abs = path.resolve(f.path);
+      if (seen.has(abs)) continue;
+      seen.add(abs);
+      files.push({ ...f, path: abs, relPath: path.relative(baseDir, abs) || f.name });
+    }
+  };
+  const walkDir = async (d) => {
+    const plan = await scanBookFiles(d, recursive);
+    addFound(plan.files, d);
+    errors.push(...plan.errors);
+  };
+  if (dir) {
+    if (typeof dir !== 'string' || !path.isAbsolute(dir) || !isDirectorySafe(dir)) {
+      throw Object.assign(new Error('请选择有效的文件夹'), { status: 400 });
+    }
+    await walkDir(dir);
+  }
+  if (Array.isArray(paths)) {
+    for (const p of paths) {
+      if (typeof p !== 'string' || !path.isAbsolute(p) || !fs.existsSync(p)) {
+        skipped.push({ path: String(p), reason: '文件不存在' });
+        continue;
+      }
+      if (isDirectorySafe(p)) { await walkDir(p); continue; }
+      if (!isSupported(p)) { skipped.push({ path: p, reason: '不支持的格式' }); continue; }
+      let st;
+      try { st = await fs.promises.stat(p); } catch { skipped.push({ path: p, reason: '无法读取' }); continue; }
+      if (!st.isFile()) { skipped.push({ path: p, reason: '不是文件' }); continue; }
+      const abs = path.resolve(p);
+      if (seen.has(abs)) continue;
+      seen.add(abs);
+      files.push({ path: abs, name: path.basename(abs), relPath: path.basename(abs), size: st.size });
+    }
+  }
+  files.sort((a, b) => String(a.relPath).localeCompare(String(b.relPath), 'zh-CN', { numeric: true }));
+  return { files, skipped, errors };
+}
+
+function importResultPayload(fileName, r) {
+  if (r?.error) return { fileName, error: r.error };
+  return { fileName, skipped: !!r?.skipped, book: bookSummary(r.book) };
+}
+
+function buildPathCrumbs(dir) {
+  const crumbs = [];
+  let cur = dir;
+  for (;;) {
+    const parent = path.dirname(cur);
+    crumbs.unshift({ name: parent === cur ? cur : (path.basename(cur) || cur), path: cur });
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return crumbs;
 }
 
 // ---------- API ----------
@@ -272,19 +387,19 @@ app.get('/api/books', (req, res) => {
   res.json({ books: list });
 });
 
-app.post('/api/books/import', upload.array('files', 30), async (req, res) => {
+app.post('/api/books/import', upload.array('files', 500), async (req, res) => {
   const files = req.files || [];
   if (!files.length) return res.status(400).json({ error: '请选择要导入的文件' });
   const results = [];
   for (const file of files) {
+    const decoded = Buffer.from(file.originalname, 'latin1').toString('utf8');
+    const displayName = decoded !== file.originalname ? decoded : file.originalname;
     try {
-      const r = await importBookFile(file.path, Buffer.from(file.originalname, 'latin1').toString('utf8') !== file.originalname
-        ? Buffer.from(file.originalname, 'latin1').toString('utf8')
-        : file.originalname);
-      results.push({ fileName: file.originalname, ...r });
+      const r = await importBookFile(file.path, displayName);
+      results.push(importResultPayload(displayName, r));
     } catch (err) {
-      console.error('[import]', file.originalname, err);
-      results.push({ fileName: file.originalname, error: err.message });
+      console.error('[import]', displayName, err);
+      results.push({ fileName: displayName, error: err.message });
     } finally {
       try { fs.unlinkSync(file.path); } catch { /* ignore */ }
     }
@@ -302,12 +417,71 @@ app.post('/api/import/local', async (req, res) => {
     }
     try {
       const r = await importBookFile(file, path.basename(file));
-      results.push({ fileName: path.basename(file), ...r });
+      results.push(importResultPayload(path.basename(file), r));
     } catch (err) {
       results.push({ fileName: path.basename(file), error: err.message });
     }
   }
   res.json({ results });
+});
+
+/** 只做扫描/展开，不解析内容：返回待导入文件清单，由前端逐本发导入请求。 */
+app.post('/api/import/plan', async (req, res) => {
+  try {
+    const plan = await collectImportPlan({
+      dir: req.body?.dir,
+      paths: Array.isArray(req.body?.paths) ? req.body.paths : undefined,
+      recursive: req.body?.recursive !== false
+    });
+    res.json(plan);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+/** 本机文件夹浏览器：不传 path 返回快捷入口与磁盘根，传 path 列出子文件夹。 */
+app.get('/api/fs/dirs', async (req, res) => {
+  const raw = typeof req.query.path === 'string' ? req.query.path.trim() : '';
+  const dirOnly = async (p) => { try { return (await fs.promises.stat(p)).isDirectory(); } catch { return false; } };
+  if (!raw) {
+    const roots = [];
+    const home = os.homedir();
+    const shortcuts = [
+      ['主目录', home],
+      ['桌面', path.join(home, 'Desktop')],
+      ['文档', path.join(home, 'Documents')],
+      ['下载', path.join(home, 'Downloads')]
+    ];
+    for (const [name, p] of shortcuts) {
+      if (p && await dirOnly(p)) roots.push({ name, path: p, kind: 'shortcut' });
+    }
+    if (process.platform === 'win32') {
+      for (let i = 0; i < 26; i++) {
+        const drive = `${String.fromCharCode(65 + i)}:\\`;
+        if (await dirOnly(drive)) roots.push({ name: drive, path: drive, kind: 'drive' });
+      }
+    } else if (await dirOnly('/')) {
+      roots.push({ name: '/', path: '/', kind: 'drive' });
+    }
+    return res.json({ path: '', parent: null, crumbs: [], dirs: roots, root: true });
+  }
+  if (!path.isAbsolute(raw) || !(await dirOnly(raw))) return res.status(400).json({ error: '文件夹不存在或不可访问' });
+  const dir = path.resolve(raw);
+  let entries;
+  try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); }
+  catch (err) { return res.status(400).json({ error: `读取文件夹失败：${err.message}` }); }
+  const dirs = [];
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    let ok = entry.isDirectory();
+    if (!ok && entry.isSymbolicLink()) {
+      try { ok = (await fs.promises.stat(full)).isDirectory(); } catch { ok = false; }
+    }
+    if (ok) dirs.push({ name: entry.name, path: full, kind: 'dir' });
+  }
+  dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }));
+  const parent = path.dirname(dir);
+  res.json({ path: dir, parent: parent === dir ? null : parent, crumbs: buildPathCrumbs(dir), dirs, root: false });
 });
 
 app.post('/api/import/directory', async (req, res) => {
@@ -316,14 +490,14 @@ app.post('/api/import/directory', async (req, res) => {
     return res.status(400).json({ error: '请提供有效的绝对目录路径' });
   }
   try {
-    const files = scanDirectory(dir, recursive);
+    const { files } = await collectImportPlan({ dir, recursive });
     const results = [];
     for (const file of files) {
       try {
-        const r = await importBookFile(file, path.basename(file));
-        results.push({ fileName: path.basename(file), ...r });
+        const r = await importBookFile(file.path, file.name);
+        results.push(importResultPayload(file.name, r));
       } catch (err) {
-        results.push({ fileName: path.basename(file), error: err.message });
+        results.push({ fileName: file.name, error: err.message });
       }
     }
     res.json({ results });

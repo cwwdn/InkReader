@@ -1,8 +1,11 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
-  pickDirectory: () => ipcRenderer.invoke('dialog:pick-directory'),
-  pickFiles: () => ipcRenderer.invoke('dialog:pick-files'),
+  pickDirectory: (defaultPath) => ipcRenderer.invoke('dialog:pick-directory', defaultPath || ''),
+  pickFiles: (defaultPath) => ipcRenderer.invoke('dialog:pick-files', defaultPath || ''),
+  getPathForFile: (file) => {
+    try { return webUtils.getPathForFile(file) || ''; } catch { return ''; }
+  },
   getInfo: () => ipcRenderer.invoke('app:info'),
   openWindow: (bookId, opts) => ipcRenderer.invoke('window:open', bookId, opts || {}),
   setCloseToTray: (flag) => ipcRenderer.invoke('app:set-close-to-tray', !!flag),

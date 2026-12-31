@@ -8,10 +8,11 @@ async function request(url, options = {}) {
 
 export const api = {
   get: (url) => request(url),
-  post: (url, body) => request(url, {
+  post: (url, body, signal) => request(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {})
   }),
   put: (url, body) => request(url, {
     method: 'PUT',

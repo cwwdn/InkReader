@@ -930,6 +930,46 @@ body.immersive .settings-drawer { top: 0; }
 .ip-results .ok .ip-tag { color: var(--accent); }
 .ip-results .err .ip-tag { color: #d9534f; }
 
+/* 本机文件夹浏览器 */
+#dirBrowserModal { z-index: 130; }
+.modal.modal-dir-browser {
+  max-width: 560px; display: flex; flex-direction: column;
+  max-height: min(80vh, 660px); overflow: hidden;
+}
+.dir-browser-top { display: flex; align-items: center; gap: 8px; }
+.dir-browser-top .btn { flex: 0 0 auto; }
+.dir-browser-path {
+  flex: 1; min-width: 0; font-size: 12px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dir-browser-crumbs { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.dir-browser-crumbs:empty { display: none; }
+.dir-browser-crumbs .db-crumb {
+  border: 0; background: var(--surface-alt); color: var(--muted);
+  font-size: 12px; padding: 3px 9px; border-radius: 99px; cursor: pointer;
+  max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dir-browser-crumbs .db-crumb:hover { color: var(--accent); background: var(--accent-soft); }
+.dir-browser-list {
+  flex: 1 1 auto; min-height: 180px; max-height: 46vh; overflow: auto;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface-alt); padding: 4px;
+}
+.db-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; border: 0;
+  background: none; padding: 9px 10px; border-radius: 8px; cursor: pointer;
+  color: var(--text); font-size: 13px; text-align: left; font-family: inherit;
+}
+.db-item:hover, .db-item:focus-visible { background: var(--accent-soft); outline: none; }
+.db-item svg { flex: 0 0 auto; color: var(--accent); }
+.db-item .db-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-item .db-go { flex: 0 0 auto; font-size: 11px; color: var(--faint); }
+.db-item:hover .db-go { color: var(--accent); }
+.db-empty { padding: 26px 12px; text-align: center; font-size: 12px; color: var(--faint); }
+.dir-browser-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+.dir-browser-foot .db-hint { font-size: 11px; color: var(--faint); flex: 1 1 180px; }
+.dir-browser-foot .db-actions { display: flex; gap: 8px; flex: 0 0 auto; }
+
 .global-drop {
   position: fixed; inset: 0; z-index: 200; background: var(--overlay);
   display: flex; align-items: center; justify-content: center; pointer-events: none;

@@ -1145,14 +1145,17 @@ const importQueue = (() => {
     controller = new AbortController();
     importUi.begin(n);
   }
-  async function add(file) {
+  // task：浏览器 File（上传）或 { localPath, name }（桌面端本机路径，逐本请求）
+  async function add(task) {
     if (!active || aborted) return null;
-    const name = file.name || '未命名';
+    const name = task?.name || '未命名';
     importUi.step(done, total, name);
     let r;
     try {
-      const { results: rs } = await api.upload([file], controller.signal);
-      r = rs?.[0] || { fileName: name, error: '未返回结果' };
+      const res = task?.localPath
+        ? await api.post('/api/import/local', { paths: [task.localPath] }, controller.signal)
+        : await api.upload([task], controller.signal);
+      r = res?.results?.[0] || { fileName: name, error: '未返回结果' };
     } catch (err) {
       r = { fileName: name, error: aborted ? '已取消' : (err?.message || '导入失败') };
     }
@@ -1194,10 +1197,13 @@ const importQueue = (() => {
 })();
 window.__inkImportQueue = importQueue;
 
+const BOOK_FILE_RE = /\.(epub|pdf|mobi|azw|azw3|txt|md|fb2|cbz|cbr|html|htm|fb2\.zip)$/i;
+const basenameOf = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || String(p || '');
+
 async function importFiles(fileList, opts = {}) {
   const session = Boolean(opts.session) && importQueue.active;
   if (!session && importQueue.active) { toast('正在导入中，请稍候', true); return []; }
-  const files = [...fileList].filter(f => /\.(epub|pdf|mobi|azw|azw3|txt|md|fb2|zip|cbz|cbr|html|htm)$/i.test(f.name));
+  const files = [...fileList].filter(f => BOOK_FILE_RE.test(f.name));
   if (!files.length) { toast('没有可识别的电子书文件', true); return []; }
   if (!session) importQueue.begin(files.length);
   for (const f of files) {
@@ -1210,21 +1216,134 @@ async function importFiles(fileList, opts = {}) {
 // 供移动端原生桥接（选择文件夹导入等）复用
 window.__inkImportFiles = importFiles;
 window.__inkToast = toast;
-async function importLocalPaths(paths) {
-  if (!paths?.length) return;
-  toast(`正在导入 ${paths.length} 个文件…`);
-  try {
-    const { results } = await api.post('/api/import/local', { paths });
-    await handleImportResults(results);
-  } catch (err) { toast(`导入失败：${err.message}`, true); }
+
+async function importLocalTasks(tasks) {
+  if (importQueue.active) { toast('正在导入中，请稍候', true); return []; }
+  const list = (tasks || []).filter(t => t && t.localPath);
+  if (!list.length) { toast('没有可识别的电子书文件', true); return []; }
+  importQueue.begin(list.length);
+  for (const t of list) {
+    if (!importQueue.active || importQueue.canceled) break;
+    await importQueue.add(t);
+  }
+  await importQueue.end();
+  return importQueue.results;
 }
-async function scanDirectory(dir) {
-  if (!dir) return;
-  toast('正在扫描目录…');
+
+// 桌面端「选择文件（可多选）」：逐本发给本机接口，有进度、可取消，不再一次性等待全部完成。
+async function importLocalPaths(paths) {
+  const list = (paths || []).filter(p => typeof p === 'string' && p);
+  if (!list.length) return [];
+  if (importQueue.active) { toast('正在导入中，请稍候', true); return []; }
+  const tasks = [];
+  const others = [];
+  for (const p of list) {
+    if (BOOK_FILE_RE.test(p)) tasks.push({ localPath: p, name: basenameOf(p) });
+    else others.push(p);
+  }
+  if (others.length) {
+    // 可能是拖入的文件夹（或不支持的格式）：交给服务端展开后再逐本导入
+    try {
+      const plan = await api.post('/api/import/plan', { paths: others });
+      for (const f of plan?.files || []) tasks.push({ localPath: f.path, name: f.name });
+    } catch { /* 展开失败按无可识别文件处理 */ }
+  }
+  if (!tasks.length) { toast('没有可识别的电子书文件', true); return []; }
+  return importLocalTasks(tasks);
+}
+
+// 选择文件夹后：先只扫描出清单（很快），再逐本导入并显示进度。
+async function importFromDirectory(dir) {
+  if (!dir) return [];
+  if (importQueue.active) { toast('正在导入中，请稍候', true); return []; }
+  toast('正在扫描文件夹…');
+  let plan;
+  try { plan = await api.post('/api/import/plan', { dir, recursive: true }); }
+  catch (err) { toast(`扫描失败：${err.message}`, true); return []; }
+  const files = plan?.files || [];
+  if (!files.length) { toast('所选文件夹里没有找到可导入的电子书', true); return []; }
+  try { localStorage.setItem('inkLastDir', dir); } catch { /* ignore */ }
+  return importLocalTasks(files.map(f => ({ localPath: f.path, name: f.name })));
+}
+
+// ---------- 本机文件夹浏览器：点进去选，不用粘贴路径 ----------
+const dirBrowser = { path: '', parent: null, seq: 0, open: false };
+const DIR_FOLDER_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+
+function renderDirBrowser(data) {
+  const list = $('dirBrowserList');
+  const isRoot = !data.path;
+  $('dirBrowserPath').textContent = isRoot ? '此电脑' : data.path;
+  $('dirBrowserPath').title = isRoot ? '' : data.path;
+  $('dirBrowserUp').disabled = isRoot;
+  list.innerHTML = '';
+  if (!data.dirs.length) {
+    const empty = document.createElement('div');
+    empty.className = 'db-empty';
+    empty.textContent = isRoot ? '没有可访问的磁盘' : '这个文件夹里没有子文件夹，可直接点「导入此文件夹」';
+    list.appendChild(empty);
+  }
+  for (const entry of data.dirs) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'db-item';
+    row.dataset.path = entry.path;
+    row.innerHTML = `${DIR_FOLDER_SVG}<span class="db-name">${escapeHtml(entry.name)}</span><span class="db-go">进入 ›</span>`;
+    row.onclick = () => dirBrowserLoad(entry.path);
+    list.appendChild(row);
+  }
+  const crumbs = $('dirBrowserCrumbs');
+  crumbs.innerHTML = '';
+  if (!isRoot && Array.isArray(data.crumbs)) {
+    for (const c of data.crumbs) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'db-crumb';
+      b.textContent = c.name;
+      b.title = c.path;
+      b.onclick = () => dirBrowserLoad(c.path);
+      crumbs.appendChild(b);
+    }
+  }
+  $('dirBrowserImport').disabled = isRoot;
+}
+
+async function dirBrowserLoad(p) {
+  const seq = ++dirBrowser.seq;
+  const list = $('dirBrowserList');
+  list.innerHTML = '<div class="db-empty">正在读取…</div>';
+  $('dirBrowserPath').textContent = p ? '正在打开…' : '此电脑';
+  $('dirBrowserCrumbs').innerHTML = '';
+  $('dirBrowserImport').disabled = true;
+  let data;
   try {
-    const { results } = await api.post('/api/import/directory', { dir, recursive: true });
-    await handleImportResults(results);
-  } catch (err) { toast(`扫描失败：${err.message}`, true); }
+    data = await api.get('/api/fs/dirs' + (p ? `?path=${encodeURIComponent(p)}` : ''));
+  } catch (err) {
+    if (seq !== dirBrowser.seq) return;
+    if (p) { toast(`读取失败：${err.message}`, true); return dirBrowserLoad(''); }
+    list.innerHTML = `<div class="db-empty">${escapeHtml(err.message)}</div>`;
+    return;
+  }
+  if (seq !== dirBrowser.seq) return;
+  dirBrowser.path = data.path || '';
+  dirBrowser.parent = data.parent || null;
+  renderDirBrowser(data);
+}
+
+function openDirBrowser(startPath = '') {
+  const modal = $('dirBrowserModal');
+  if (!modal) return;
+  let start = startPath || '';
+  if (!start) { try { start = localStorage.getItem('inkLastDir') || ''; } catch { /* ignore */ } }
+  modal.hidden = false;
+  dirBrowser.open = true;
+  dirBrowserLoad(start);
+}
+function closeDirBrowser() {
+  const modal = $('dirBrowserModal');
+  if (modal) modal.hidden = true;
+  dirBrowser.open = false;
+  dirBrowser.seq++;
 }
 
 // ---------- 事件绑定 ----------
@@ -1258,7 +1377,21 @@ function bindEvents() {
   $('dirImportBtn').onclick = () => {
     const dir = $('dirPathInput').value.trim();
     if (!dir) { toast('请输入目录路径', true); return; }
-    scanDirectory(dir);
+    importFromDirectory(dir);
+  };
+  $('dirBrowseBtn')?.addEventListener('click', () => openDirBrowser($('dirPathInput').value.trim()));
+  $('dirBrowserClose').onclick = closeDirBrowser;
+  $('dirBrowserCancel').onclick = closeDirBrowser;
+  $('dirBrowserModal').onclick = (e) => { if (e.target === $('dirBrowserModal')) closeDirBrowser(); };
+  $('dirBrowserUp').onclick = () => {
+    if (!dirBrowser.path) return;
+    dirBrowserLoad(dirBrowser.parent || '');
+  };
+  $('dirBrowserImport').onclick = () => {
+    const dir = dirBrowser.path;
+    if (!dir) return;
+    closeDirBrowser();
+    importFromDirectory(dir);
   };
 
   $('shelfSearch').oninput = () => { renderShelf(); scheduleGlobalSearch(); };
@@ -1501,6 +1634,7 @@ function bindEvents() {
   // 全局 Esc / 点击外部关闭浮层
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (dirBrowser.open) { closeDirBrowser(); return; }
     if (!$('globalSearchPanel').hidden) closeGlobalSearch();
     if (bookMenuEl) closeBookMenu();
     if (!$('bookEditModal').hidden) closeEditModal();
@@ -1536,7 +1670,17 @@ function bindEvents() {
     e.preventDefault();
     dragDepth = 0;
     $('globalDrop').hidden = true;
-    if (e.dataTransfer?.files?.length) importFiles(e.dataTransfer.files);
+    const dropped = e.dataTransfer?.files;
+    if (!dropped?.length) return;
+    if (window.electronAPI?.getPathForFile) {
+      // 桌面端拿真实路径：拖入的文件夹也能递归展开导入
+      const paths = [];
+      for (const f of dropped) {
+        try { const p = window.electronAPI.getPathForFile(f); if (p) paths.push(p); } catch { /* ignore */ }
+      }
+      if (paths.length) { importLocalPaths(paths); return; }
+    }
+    importFiles(dropped);
   });
 
   // 拖放区高亮
@@ -1559,11 +1703,9 @@ async function init() {
     if (window.electronAPI) {
       $('nativePickRow').hidden = false;
       $('chooseFilesBtn').hidden = true;
+      $('dirBrowseBtn').hidden = true; // 桌面端用上方「选择文件夹…」入口，避免重复
       $('nativeFilesBtn').onclick = async () => importLocalPaths(await window.electronAPI.pickFiles());
-      $('nativeDirBtn').onclick = async () => {
-        const dir = await window.electronAPI.pickDirectory();
-        if (dir) { $('dirPathInput').value = dir; await scanDirectory(dir); }
-      };
+      $('nativeDirBtn').onclick = () => openDirBrowser();
     }
     settings = await api.get('/api/settings');
     renderShelfThemePanel();
